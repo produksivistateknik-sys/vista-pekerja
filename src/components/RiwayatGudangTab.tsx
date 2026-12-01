@@ -160,7 +160,7 @@ export function RiwayatGudangTab({adminName}:{adminName:string}){
   const q=search.trim().toLowerCase();
   const filteredRows=rows
     .filter((r:any)=>!q||[
-      r.perm.operator_nama,r.updated_by,r.diambil_oleh,r.perm.panel_nama,r.perm.proyek,r.perm.wo_number,r.nama_komponen,
+      r.perm.operator_nama,r.updated_by,r.diambil_oleh,r.perm.panel_nama,r.perm.proyek,r.perm.wo_number,r.nama_komponen,r.merk,
     ].some(v=>(v||"").toLowerCase().includes(q)))
     .filter((r:any)=>statusFilter==="ALL"||statusKeyOf(r)===statusFilter);
 
@@ -249,7 +249,7 @@ export function RiwayatGudangTab({adminName}:{adminName:string}){
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[tanggal]);
   const koreksiDecidedFiltered=koreksiDecided.filter((k:any)=>!q||[
-    k.item?.nama_komponen,k.diajukan_oleh,k.disetujui_oleh,k.perm?.proyek,k.perm?.panel_nama,k.perm?.wo_number,
+    k.item?.nama_komponen,k.item?.merk,k.diajukan_oleh,k.disetujui_oleh,k.perm?.proyek,k.perm?.panel_nama,k.perm?.wo_number,
   ].some(v=>(v||"").toLowerCase().includes(q)));
 
   const[koreksiTarget,setKoreksiTarget]=useState<any|null>(null);
