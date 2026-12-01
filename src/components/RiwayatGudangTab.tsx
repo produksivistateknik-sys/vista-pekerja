@@ -6,6 +6,7 @@ import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
 import { KartuKoreksi } from "./KartuKoreksi";
 import { laporError } from "../lib/laporError";
 import { getLocalDateStr, rentangHariLokal, rentangBulanLokal, tanggalLokalDari } from "../lib/dateHelpers";
+import { BarisMerk } from "./MerkPermintaanTampil";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB RIWAYAT (dalam GudangHome) - histori aksi harian: submit/reject BBMB
@@ -343,6 +344,7 @@ export function RiwayatGudangTab({adminName}:{adminName:string}){
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,marginBottom:8}}>
                   <div style={{minWidth:0}}>
                     <div style={{fontSize:13,fontWeight:700,color:"#1e293b"}}>{r.nama_komponen} <span style={{color:"#64748b",fontWeight:500}}>×{r.qty}{r.satuan?` ${r.satuan}`:""}</span></div>
+                    <BarisMerk it={r} style={{marginTop:0,marginBottom:2}}/>
                     <div style={{fontSize:10.5,color:WARNA.redup,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
                       {r.perm.jenis} · {DIVISI_LABEL[r.perm.divisi]||r.perm.divisi} · {r.perm.operator_nama} · {r.perm.proyek||"-"}{r.perm.panel_nama?` · ${r.perm.panel_nama}`:""}
                     </div>
@@ -411,7 +413,7 @@ export function RiwayatGudangTab({adminName}:{adminName:string}){
             <div style={{display:"flex",flexDirection:"column",gap:8}}>
               {/* (22 Okt 2026) kartu koreksi = komponen bersama KartuKoreksi (sama dgn Riwayat Admin vista-teknik) */}
               {koreksiDecidedFiltered.map((k:any)=>(
-                <KartuKoreksi key={k.id} k={k} satuan={k.item.satuan} judul={k.item.nama_komponen}
+                <KartuKoreksi key={k.id} k={k} satuan={k.item.satuan} judul={k.item.nama_komponen} bawahJudul={<BarisMerk it={k.item}/>}
                   subjudul={`${k.perm?.proyek||"-"}${k.perm?.panel_nama?` · ${k.perm.panel_nama}`:""}`}
                   ambil={{relevan:k.item.status==="submit",sudah:!!k.item.sudah_diambil,oleh:k.item.diambil_oleh,at:k.item.diambil_at}}/>
               ))}
@@ -424,7 +426,7 @@ export function RiwayatGudangTab({adminName}:{adminName:string}){
         <div onClick={tutupKoreksi} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
           <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:360}}>
             <div style={{fontWeight:800,fontSize:15,color:"#1e293b",marginBottom:4}}>Ajukan Koreksi Qty</div>
-            <div style={{fontSize:12,color:"#64748b",marginBottom:12}}>{koreksiTarget.nama_komponen} - qty saat ini {koreksiTarget.qty}{koreksiTarget.satuan?` ${koreksiTarget.satuan}`:""}</div>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:12}}>{koreksiTarget.nama_komponen} - qty saat ini {koreksiTarget.qty}{koreksiTarget.satuan?` ${koreksiTarget.satuan}`:""}<BarisMerk it={koreksiTarget}/></div>
             {koreksiHutangWarning&&(
               <div style={{background:"#fffbeb",border:"1px solid #fde68a",color:"#92400e",borderRadius:9,padding:"9px 11px",fontSize:11,marginBottom:12,lineHeight:1.5}}>
                 ⚠ Item ini punya kaitan dengan sistem Hutang (cicilan/dicicil). Koreksi qty di sini TIDAK otomatis menyesuaikan baris Hutang terkait - cek manual kalau perlu.
