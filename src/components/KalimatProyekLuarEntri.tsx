@@ -25,6 +25,7 @@ import { drafKalimatMilik, simpanDrafKalimat, hapusDrafKalimat, kirimDrafKalimat
 
 export const EVENT_SIMPAN_KALIMAT_PL = "simpan-kalimat-pl"; // tombol Simpan proyek -> kotak ketik & ubah yang terbuka dikirim
 export const MAKS_FOTO_PER_KALIMAT = 20;
+const EVENT_PINDAH_PL = "pindah-foto-pl-mulai"; // hanya satu entri dalam mode pindah foto
 
 type Props = {
   p: any; e: any; kalimat: KalimatPL[]; user: any; bisaUbah: boolean
@@ -44,6 +45,7 @@ const tombolAksi = (warna: string, latar = "#fff", garis = "#e2e8f0", mati = fal
   flex: "1 1 0", minWidth: 0, minHeight: 44, whiteSpace: "nowrap" as const, padding: "8px 6px", borderRadius: 10, border: `1.5px solid ${garis}`, background: latar, color: warna,
   fontSize: 12.5, fontWeight: 700, cursor: mati ? "default" : "pointer", fontFamily: "inherit", opacity: mati ? .55 : 1,
   display: "flex", alignItems: "center", justifyContent: "center", gap: 4 });
+const tglLokal = (t: string) => { const d = new Date(`${t}T00:00:00`); return isNaN(d.getTime()) ? t : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }); };
 const KOTAK_TEKS = { width: "100%", boxSizing: "border-box" as const, padding: 10, borderRadius: 10, fontSize: 16, lineHeight: 1.45, fontFamily: "inherit",
   resize: "vertical" as const, background: "#fff", color: "#1e293b" };
 
@@ -60,7 +62,8 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
   const [, setTik] = useState(0);              // render ulang saat draf HP berubah (kiriman tertunda / ditolak)
   const [proses, setProses] = useState(false);
   const [hapus, setHapus] = useState<{ k: KalimatPL; nFoto: number } | null>(null);
-  const [pindah, setPindah] = useState<{ pilih: Set<string>; tujuan: string } | null>(null); // mode pindah foto
+  const [pindahState, setPindah] = useState<{ pilih: Set<string>; tujuan: string } | null>(null); // mode pindah foto
+  const pindah = bisaUbah ? pindahState : null;   // proyek jadi Selesai / bukan pemilik -> mode otomatis mati
   const prosesRef = useRef(false);
   const onBerubahRef = useRef(onBerubah); useEffect(() => { onBerubahRef.current = onBerubah; });
   const editRef = useRef(edit); useEffect(() => { editRef.current = edit; });
@@ -156,6 +159,11 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
   const urlAda = new Set((Array.isArray(e.foto) ? e.foto : []).map((f: any) => String(f?.url || "")));
   const pilihSah = pindah ? [...pindah.pilih].filter((u) => urlAda.has(u)) : [];          // foto yang sudah tidak ada tidak ikut
   const tujuanSah = !!pindah && (pindah.tujuan === "lainnya" || kalimat.some((k) => String(k.id) === pindah.tujuan));
+  const mulaiPindah = () => { try { window.dispatchEvent(new CustomEvent(EVENT_PINDAH_PL, { detail: entriId })); } catch { /* tanpa window */ } setPindah({ pilih: new Set(), tujuan: "" }); };
+  useEffect(() => {   // entri lain masuk mode pindah -> mode di entri ini ditutup (hanya satu bilah bawah)
+    const lain = (ev: Event) => { if (Number((ev as CustomEvent).detail) !== entriId) setPindah(null); };
+    window.addEventListener(EVENT_PINDAH_PL, lain); return () => window.removeEventListener(EVENT_PINDAH_PL, lain);
+  }, [entriId]);
   const togglePilih = (url: string) => setPindah((x) => { if (!x) return x; const n = new Set(x.pilih); if (n.has(url)) n.delete(url); else n.add(url); return { ...x, pilih: n }; });
   const jalankanPindah = async () => {
     if (!pindah || prosesRef.current || !pilihSah.length || !tujuanSah) return;
@@ -365,7 +373,7 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
 
       {bisaUbah && !pindah && kalimat.length > 0 && (Array.isArray(e.foto) ? e.foto.length : 0) > 0 && (
         <div style={{ display: "flex", marginTop: 8 }}>
-          <button type="button" onClick={() => setPindah({ pilih: new Set(), tujuan: "" })} disabled={proses || !!edit || sibukUnggah}
+          <button type="button" onClick={mulaiPindah} disabled={proses || !!edit || sibukUnggah}
             style={tombolAksi("#334155", "#fff", "#cbd5e1", proses || !!edit || sibukUnggah)}><i className="ti ti-arrows-exchange" style={{ fontSize: 15 }} /> Pindahkan foto ke kalimat lain</button>
         </div>
       )}
@@ -374,7 +382,8 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
         <div role="region" aria-label="Pindahkan foto" style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 9990, background: "#fff", color: "#1e293b", colorScheme: "light",
           borderTop: `3px solid ${WARNA.aksen}`, boxShadow: "0 -6px 18px rgba(15,23,42,.18)", padding: "10px 12px calc(10px + env(safe-area-inset-bottom))", boxSizing: "border-box" }}>
           <div style={{ maxWidth: 520, margin: "0 auto", display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 13, fontWeight: 800 }}>Pindahkan foto · {pilihSah.length} dipilih <span style={{ fontWeight: 500, color: WARNA.redup }}>({e.tanggal} - ketuk foto untuk memilih)</span></div>
+            <div style={{ fontSize: 13, fontWeight: 800 }}>Pindahkan foto · {pilihSah.length} dipilih</div>
+            <div style={{ fontSize: 11.5, color: WARNA.redup, marginTop: -6 }}>Pekerjaan {tglLokal(e.tanggal)} - ketuk foto untuk memilih</div>
             <select value={tujuanSah ? pindah.tujuan : ""} onChange={(ev) => setPindah({ ...pindah, tujuan: ev.target.value })} disabled={proses} aria-label="Pindahkan ke"
               style={{ width: "100%", minHeight: 44, padding: "8px 10px", borderRadius: 10, border: "1.5px solid #cbd5e1", fontSize: 16, background: "#fff", color: "#1e293b", boxSizing: "border-box" }}>
               <option value="">Pindahkan ke... (pilih tujuan)</option>
@@ -389,7 +398,7 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
           </div>
         </div>
       )}
-      {pindah && <div aria-hidden="true" style={{ height: 170 }} />}
+      {pindah && <div aria-hidden="true" style={{ height: "calc(200px + env(safe-area-inset-bottom))" }} />}
 
       {hapus && (
         <div onClick={() => { if (!proses) setHapus(null); }} style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
