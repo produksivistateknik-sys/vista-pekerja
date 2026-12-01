@@ -96,8 +96,8 @@ export function GantiShiftSheet({ user, wsKey, shiftKini, wajibPilih = false, on
             <div style={{ display: "flex", gap: 10 }}>
               <button type="button" disabled={menyimpan} onClick={() => setLangkah("pilih")}
                 style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "1.5px solid #cbd5e1", background: "#fff", color: "#475569", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>Kembali</button>
-              <button type="button" autoFocus disabled={menyimpan || timerBerjalan === "memuat"} onClick={simpan}
-                style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "none", background: WARNA.aksen, color: "#fff", fontWeight: 700, fontSize: 14, cursor: menyimpan ? "wait" : "pointer", fontFamily: "inherit", opacity: menyimpan || timerBerjalan === "memuat" ? 0.6 : 1 }}>
+              <button type="button" autoFocus disabled={menyimpan} onClick={simpan}
+                style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "none", background: WARNA.aksen, color: "#fff", fontWeight: 700, fontSize: 14, cursor: menyimpan ? "wait" : "pointer", fontFamily: "inherit", opacity: menyimpan ? 0.6 : 1 }}>
                 {menyimpan ? "Menyimpan..." : `Ya, ganti ke Shift ${pilih}`}
               </button>
             </div>

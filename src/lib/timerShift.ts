@@ -48,7 +48,12 @@ export function shiftAktifHariIni(wsKey: string, hariKerja: string = tanggalSesi
     if (a?.tanggal === hariKerja && a?.shift) return String(a.shift)
     // HP yang memilih shift sebelum fitur ini ada: kunci sesi utama yg sudah dikonfirmasi hari ini.
     const s = JSON.parse(localStorage.getItem(wsKey) || '{}')
-    return s?.shiftSet === true && s?.tanggal === hariKerja && s?.shift ? String(s.shift) : null
+    if (s?.shiftSet === true && s?.tanggal === hariKerja && s?.shift) {
+      // migrasi pelan: simpan sbg shift terkonfirmasi supaya tidak hilang saat setup Tugas Saya menulis shiftSet:false
+      try { localStorage.setItem(kunciShiftAktif(wsKey), JSON.stringify({ tanggal: hariKerja, shift: String(s.shift) })) } catch { /* abaikan */ }
+      return String(s.shift)
+    }
+    return null
   } catch { return null }
 }
 
@@ -162,8 +167,12 @@ export async function insertTimerKerja(supabase: any, baris: Record<string, any>
 /** Jumlah timer berjalan atas nama operator ini (null = tidak bisa dicek, mis. sinyal putus). */
 export async function hitungTimerBerjalan(supabase: any, pekerjaId: any): Promise<number | null> {
   if (pekerjaId == null || pekerjaId === '') return null
-  const { count, error } = await supabase.from('fcs_timer_kerja').select('id', { count: 'exact', head: true })
-    .eq('pekerja_id', pekerjaId).is('selesai', null)
+  // batas 5 dtk: sinyal lemah yang menggantung tidak boleh menahan layar ganti shift
+  const batas = new Promise<{ count: null; error: { message: string } }>(res => setTimeout(() => res({ count: null, error: { message: 'batas waktu 5 dtk' } }), 5000))
+  const { count, error } = await Promise.race([
+    supabase.from('fcs_timer_kerja').select('id', { count: 'exact', head: true }).eq('pekerja_id', pekerjaId).is('selesai', null),
+    batas,
+  ])
   if (error) { console.error('[ganti shift] gagal menghitung timer berjalan:', error); return null }
   return count ?? 0
 }

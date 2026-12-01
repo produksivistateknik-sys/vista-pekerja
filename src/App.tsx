@@ -121,6 +121,7 @@ export default function App(){
   const [gateShift,setGateShift]=useState(()=>{
     if(!wsKey)return "1";
     try{
+      const aktif=shiftAktifHariIni(wsKey); if(aktif)return aktif; // (1 Des 2026) shift terkonfirmasi didahulukan
       const saved=JSON.parse(localStorage.getItem(wsKey)||"{}");
       return saved.tanggal===tanggalSesiKerja()&&saved.shift?saved.shift:"1";
     }catch{return "1";}
@@ -133,6 +134,7 @@ export default function App(){
   const [gateShiftSet,setGateShiftSet]=useState(()=>{
     if(!wsKey)return false;
     try{
+      if(shiftAktifHariIni(wsKey))return true; // (1 Des 2026) sudah dikonfirmasi hari ini (setup Tugas Saya ditinggal terbuka)
       const saved=JSON.parse(localStorage.getItem(wsKey)||"{}");
       return saved.tanggal===tanggalSesiKerja()?!!saved.shiftSet:false;
     }catch{return false;}
