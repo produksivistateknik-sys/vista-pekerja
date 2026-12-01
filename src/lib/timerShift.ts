@@ -126,3 +126,48 @@ export async function insertTimerKerja(supabase: any, baris: Record<string, any>
   }
   return hasil
 }
+
+// ── GANTI SHIFT DI TENGAH HARI (1 Des 2026, keputusan user) ─────────────────────────────────────────────────────────
+// Operator boleh mengganti shift KAPAN SAJA (chip Shift di header Beranda / "Ganti Shift" Tugas Saya), dengan peringatan
+// bila ada timer berjalan. Shift tetap PER HP (localStorage, tanpa SQL) - HP lain milik operator yang sama tidak ikut
+// berubah. Timer yang SUDAH berjalan tetap tercatat shift lama (kolom shift distempel saat mulai); timer & Simpan
+// Progress berikutnya memakai shift baru. Setiap perubahan dicatat di activity_log (action "GANTI SHIFT").
+
+/** Jumlah timer berjalan atas nama operator ini (null = tidak bisa dicek, mis. sinyal putus). */
+export async function hitungTimerBerjalan(supabase: any, pekerjaId: any): Promise<number | null> {
+  if (pekerjaId == null || pekerjaId === '') return null
+  const { count, error } = await supabase.from('fcs_timer_kerja').select('id', { count: 'exact', head: true })
+    .eq('pekerja_id', pekerjaId).is('selesai', null)
+  if (error) { console.error('[ganti shift] gagal menghitung timer berjalan:', error); return null }
+  return count ?? 0
+}
+
+// "Android 13 · Chrome 131" dari userAgent (jejak perangkat tanpa data pribadi).
+export function ringkasPerangkat(ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : ''): string {
+  if (!ua) return '-'
+  const os = /Android\s[\d.]+/.exec(ua)?.[0] || (/iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'lain')
+  const br = /SamsungBrowser\/\d+/.exec(ua)?.[0]?.replace('/', ' ') || /Edg\/\d+/.exec(ua)?.[0]?.replace('Edg/', 'Edge ') ||
+    /Chrome\/\d+/.exec(ua)?.[0]?.replace('/', ' ') || /Firefox\/\d+/.exec(ua)?.[0]?.replace('/', ' ') || (/Safari/.test(ua) ? 'Safari' : 'lain')
+  return `${os} · ${br}`
+}
+
+/** Catat satu perubahan shift ke activity_log. Gagal mencatat TIDAK membatalkan perubahan (shift sudah tersimpan di HP). */
+export async function catatGantiShift(supabase: any, p: {
+  nama: string; dari: string | null; ke: string; jalur: string; hariKerja: string; timerBerjalan: number | null; hariKerjaBaru?: boolean
+}): Promise<boolean> {
+  const { error } = await supabase.from('activity_log').insert({
+    user_name: p.nama, action: 'GANTI SHIFT', module: 'operator', halaman: 'Vista Pekerja',
+    description: `Shift ${p.dari ?? '-'} -> Shift ${p.ke} · hari kerja ${p.hariKerja}${p.hariKerjaBaru ? ' (hari kerja baru)' : ''} · jalur ${p.jalur}`
+      + ` · timer berjalan ${p.timerBerjalan ?? 'tidak terbaca'} · perangkat ${ringkasPerangkat()}`,
+  })
+  if (error) { console.error('[ganti shift] gagal mencatat ke activity_log:', error); return false }
+  return true
+}
+
+/** Shift & hari kerja yang tersimpan di HP sebelum diganti (untuk kolom "dari" di jejak). */
+export function bacaSesiTersimpan(wsKey: string): { shift: string | null; tanggal: string | null; shiftSet: boolean } {
+  try {
+    const s = JSON.parse(localStorage.getItem(wsKey) || '{}')
+    return { shift: s?.shift ? String(s.shift) : null, tanggal: s?.tanggal || null, shiftSet: s?.shiftSet === true }
+  } catch { return { shift: null, tanggal: null, shiftSet: false } }
+}
