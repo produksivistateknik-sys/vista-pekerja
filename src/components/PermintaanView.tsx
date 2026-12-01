@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { WARNA } from "../lib/warnaTema";
 import { supabase } from "../lib/supabase";
 import { Lbl, Card, SectionCard, EmptyState, CardToggle, SearchableSelect } from "./ui/Primitives";
@@ -150,8 +150,13 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     if(jenisTab==="HUTANG"){setMasterList([]);return;}
     const jenisDiminta=jenisTab;
     latestJenisRef.current=jenisDiminta;
-    fetchAllPaged((from,to)=>supabase.from("komponen_master").select("id,nama,satuan_utama,satuan_list").eq("kategori",jenisDiminta).order("nama",{ascending:true}).range(from,to))
-      .then(data=>{ if(latestJenisRef.current===jenisDiminta)setMasterList(data); });
+    // merk (1 Des 2026): tampil di kanan nama tiap baris pilihan - nama yang punya beberapa merk jadi beberapa baris.
+    fetchAllPaged((from,to)=>supabase.from("komponen_master").select("id,nama,merk,satuan_utama,satuan_list").eq("kategori",jenisDiminta).order("nama",{ascending:true}).order("merk",{ascending:true,nullsFirst:true}).order("id",{ascending:true}).range(from,to))
+      .then(data=>{ if(latestJenisRef.current===jenisDiminta)setMasterList(data); })
+      .catch(err=>{
+        console.error("[PermintaanView] gagal muat daftar komponen:",err);
+        if(latestJenisRef.current===jenisDiminta)alert("Gagal memuat daftar komponen - periksa sinyal lalu buka ulang tab ini.\n"+(err?.message||err));
+      });
   },[jenisTab]);
 
   useEffect(()=>{
@@ -344,6 +349,8 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // sama sekali) - default satuanDipilih = satuan_utama (kalau valid ada di satuan_list), fallback
   // opsi pertama. Ganti komponen -> satuanList/satuanDipilih OTOMATIS reset ke komponen baru
   // (overwrite penuh tiap kali dipanggil, gak ada sisa dari komponen sebelumnya).
+  // Opsi daftar pilihan (nama + merk), dibuat sekali per daftar master - bukan tiap render/ketikan.
+  const opsiKomponen=useMemo(()=>masterList.map((m:any)=>({id:String(m.id),label:m.nama,sub:m.merk??""})),[masterList]);
   const onPilihKomponen=(idx:number,id:string,label:string)=>{
     const m=masterList.find((x:any)=>String(x.id)===id);
     const satuanList:string[]=m?.satuan_list||[];
@@ -384,6 +391,9 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
       satuan:it.satuanDipilih||null,
       satuan_dipilih:it.satuanDipilih||null,
       status:"menunggu_admin",
+      // (1 Des 2026) barang dipilih dari daftar ber-merk -> merk pasti pilihan operator. Merk sendiri diisi trigger
+      // isi_merk_permintaan_item dari master (migrations/20261201010000). Lihat penanda di tampilan Admin/Gudang.
+      merk_belum_dipilih:false,
     }));
     const{error:itemErr}=await supabase.from("permintaan_item").insert(rows);
     if(itemErr){
@@ -479,8 +489,8 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
           <div style={{display:"flex",flexDirection:"column" as const,gap:12,marginBottom:10}}>
             {items.map((it,idx)=>(
               <div key={idx} style={{background:"#fff",border:"1.5px solid #e2e8f0",borderRadius:12,padding:14}}>
-                <SearchableSelect options={masterList.map((m:any)=>({id:String(m.id),label:m.nama}))} value={it.value}
-                  onChange={(id,label)=>onPilihKomponen(idx,id,label)} placeholder="Ketik nama komponen..."/>
+                <SearchableSelect options={opsiKomponen} value={it.value} subKosong="-"
+                  onChange={(id,label)=>onPilihKomponen(idx,id,label)} placeholder="Ketik nama atau merk komponen..."/>
                 <div style={{display:"flex",alignItems:"flex-end",gap:8,marginTop:10}}>
                   <div style={{flex:1}}>
                     <Lbl>Satuan</Lbl>
