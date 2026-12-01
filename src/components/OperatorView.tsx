@@ -8,7 +8,7 @@ import { withRetry, alertGagalSimpan, klasifikasiErrorSimpan, ringkasAlasanGagal
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 import { hariKerjaWib } from "../lib/tanggalWib";
-import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, simpanSesiShift, tahanTimerBaru, EVENT_SESI_SHIFT } from "../lib/timerShift";
+import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, simpanSesiShift, tahanTimerBaru, EVENT_SESI_SHIFT, hitungTimerBerjalan, catatGantiShift } from "../lib/timerShift";
 import { WARNA } from "../lib/warnaTema";
 import { catatPersenTimerBusbar } from "../lib/persenTimerBusbar";
 import { saringTimerKartu, timerMilikKartu } from "../lib/timerKartu";
@@ -196,7 +196,19 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   useEffect(()=>{tanggalSesiRef.current=tanggalSesi;},[tanggalSesi]);
   // Konfirmasi setup shift: simpanSesiShift juga mengabari App (chip/banner). Ganti hari kerja saat terbuka TIDAK lagi
   // mengganti layar ini dgn gerbang (keputusan user 12 Nov): App menampilkan BannerPilihShift, startTimer ditahan.
-  const mulaiSesiShift=()=>{setTanggalSesi(tanggalSesiKerja());setShiftSet(true);simpanSesiShift(wsKey,shift);};
+  // (1 Des 2026) pergantian shift lewat "Ganti Shift" Tugas Saya ikut dicatat (activity_log GANTI SHIFT, lib/timerShift) -
+  // hanya bila hari kerja yang sama SUDAH punya shift lain (pilihan pertama / hari kerja baru bukan pergantian).
+  // Shift SEBELUM "Ganti Shift" ditekan - dicatat saat tombol ditekan, karena efek simpan di bawah langsung menulis
+  // shiftSet:false + pilihan baru ke localStorage selama layar setup terbuka.
+  const shiftSebelumGantiRef=useRef<{shift:string;tanggal:string}|null>(null);
+  const bukaGantiShift=()=>{shiftSebelumGantiRef.current={shift:String(shift),tanggal:tanggalSesi};setShiftSet(false);};
+  const mulaiSesiShift=()=>{
+    const lama=shiftSebelumGantiRef.current;shiftSebelumGantiRef.current=null;const hk=tanggalSesiKerja();
+    setTanggalSesi(hk);setShiftSet(true);simpanSesiShift(wsKey,shift);
+    if(lama&&lama.tanggal===hk&&lama.shift!==String(shift)){
+      void hitungTimerBerjalan(supabase,user?.id).then(n=>catatGantiShift(supabase,{nama:user.nama||user.name||"Operator",dari:lama.shift,ke:String(shift),jalur:"Tugas Saya",hariKerja:hk,timerBerjalan:n}));
+    }
+  };
   useEffect(()=>{
     // Simpan tanggal SESI (hari kerja saat shift dipilih), BUKAN viewDate - viewDate bisa
     // berubah bebas kalau operator navigasi lihat hari lain (tombol prev/next), dan itu gak
@@ -2336,7 +2348,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
               <div style={{fontSize:11,color:"#64748b"}}>{fmtDate(viewDate)}</div>
             </div>
           </div>
-          <button onClick={()=>setShiftSet(false)}
+          <button onClick={bukaGantiShift}
             style={{fontSize:11,color:WARNA.redup,background:"none",border:"1px solid #e2e8f0",borderRadius:6,padding:"4px 10px",cursor:"pointer"}}>
             Ganti Shift
           </button>
@@ -2400,7 +2412,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             <span style={{fontSize:11,fontWeight:600,color:"#475569",padding:"0 4px"}}>{fmtShort(viewDate)}</span>
             <button onClick={()=>setViewDate(addDays(viewDate,1))} style={{width:26,height:26,borderRadius:6,border:"none",background:"#f8fafc",cursor:"pointer",fontSize:14,color:"#475569"}}>›</button>
           </div>
-          <button onClick={()=>setShiftSet(false)}
+          <button onClick={bukaGantiShift}
             style={{fontSize:11,color:WARNA.redup,background:"none",border:"1px solid #e2e8f0",borderRadius:6,padding:"5px 10px",cursor:"pointer"}}>
             Ganti Shift
           </button>
