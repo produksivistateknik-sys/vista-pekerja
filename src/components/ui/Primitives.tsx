@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useKoneksiStatus } from "../../lib/koneksi";
 import { isPushSupported, subscribeToPush, unsubscribeFromPush, getPushStatus, type PushStatus } from "../../lib/pushNotif";
 import { getLocalDateStr } from "../../lib/dateHelpers";
@@ -128,17 +128,29 @@ export function EmptyState({title,description,tip,variant="box-check"}:{
 // gak perlu scroll manual. Filter murni di JS dari `options` yang sudah di-fetch
 // sekali (bukan query server tiap ketikan). Gak pakai library luar (belum ada
 // combobox/autocomplete di project ini) - custom kecil, cukup buat kasus ini.
-export function SearchableSelect({options,value,onChange,placeholder,disabled,style={}}:{
-  options:{id:string;label:string}[];value:string;onChange:(id:string,label:string)=>void;
-  placeholder:string;disabled?:boolean;style?:any;
+// `sub` opsional (1 Des 2026, merk Permintaan Barang): teks kedua di sisi kanan tiap baris (mis. merk) - ikut dicocokkan
+// pencarian & ikut tampil di kotak setelah dipilih ("NAMA · MERK"), supaya nama yang punya beberapa merk tampil sebagai
+// beberapa baris yang bisa dibedakan. `subKosong` = teks redup bila sub kosong (mis. "-"). onChange tetap mengirim label
+// asli (tanpa sub). Pemanggil tanpa `sub` berperilaku persis seperti dulu.
+type OpsiCari={id:string;label:string;sub?:string|null};
+const teksOpsi=(o:OpsiCari|undefined)=>!o?"":(o.sub&&o.sub.trim()?`${o.label} · ${o.sub.trim()}`:o.label);
+export function SearchableSelect({options,value,onChange,placeholder,disabled,style={},subKosong}:{
+  options:OpsiCari[];value:string;onChange:(id:string,label:string)=>void;
+  placeholder:string;disabled?:boolean;style?:any;subKosong?:string;
 }){
-  const[query,setQuery]=useState(()=>options.find(o=>o.id===value)?.label||"");
+  const[query,setQuery]=useState(()=>teksOpsi(options.find(o=>o.id===value)));
   const[open,setOpen]=useState(false);
   const[highlight,setHighlight]=useState(0);
+  // (1 Des 2026) true = value dikosongkan karena operator MENGETIK (bukan dari luar) - teks ketikan jangan ikut dihapus.
+  // Dulu menghapus 1 huruf setelah memilih langsung mengosongkan seluruh kotak; kini kotak berisi "NAMA · MERK" sehingga
+  // operator lebih sering mengedit sebagian (mis. ganti merk).
+  const ketikRef=useRef(false);
 
   // Sinkronkan teks yang ditampilkan kalau `value` berubah dari luar (mis. form direset).
   useEffect(()=>{
-    setQuery(options.find(o=>o.id===value)?.label||"");
+    if(ketikRef.current&&!value){ketikRef.current=false;return;}
+    ketikRef.current=false;
+    setQuery(teksOpsi(options.find(o=>o.id===value)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[value]);
 
@@ -154,13 +166,16 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
   // di bawah). Batas dinaikkan ke 150 (bukan dihapus total) - keluarga komponen terbesar yang ada
   // sekarang cuma ~103 baris (SKUN), jadi gak akan kesilep, tapi query super umum 1 huruf (bisa
   // cocok >1000 baris di kategori BBMU) tetap gak bikin render ratusan/ribuan tombol di HP.
-  const filtered=q?options.filter(o=>{
-    const label=o.label.toLowerCase();
-    return label.includes(q)||stripSpace(label).includes(qNoSpace);
-  }).slice(0,150):[];
+  // Teks cari (label + sub, huruf kecil, versi tanpa spasi) dihitung SEKALI per daftar opsi - bukan tiap ketikan -
+  // supaya menambah merk tidak membuat pencarian lebih lambat dari dulu.
+  const indeks=useMemo(()=>options.map(o=>{
+    const t=(o.label+(o.sub&&o.sub.trim()?" "+o.sub.trim():"")).toLowerCase();
+    return{o,t,tNs:stripSpace(t),tTampil:teksOpsi(o).toLowerCase()};
+  }),[options]);
+  const filtered=q?indeks.filter(x=>x.t.includes(q)||x.tNs.includes(qNoSpace)||x.tTampil.includes(q)).slice(0,150).map(x=>x.o):[];
 
-  const pick=(opt:{id:string;label:string})=>{
-    setQuery(opt.label);
+  const pick=(opt:OpsiCari)=>{
+    setQuery(teksOpsi(opt));
     setOpen(false);
     onChange(opt.id,opt.label);
   };
@@ -180,7 +195,7 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
           setQuery(e.target.value);
           setHighlight(0);
           setOpen(true);
-          if(value)onChange("","");
+          if(value){ketikRef.current=true;onChange("","");}
         }}
         onFocus={()=>setOpen(true)}
         onBlur={()=>setOpen(false)}
@@ -197,8 +212,16 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
             <button key={o.id} type="button" onMouseDown={(e:any)=>e.preventDefault()} onClick={()=>pick(o)}
               style={{display:"block",width:"100%",textAlign:"left" as const,padding:"9px 12px",border:"none",
                 borderBottom:"1px solid #f1f5f9",background:i===highlight?"#eff6ff":"#fff",color:"#334155",
-                fontSize:12.5,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>
-              {o.label}
+                fontSize:12.5,fontWeight:600,cursor:"pointer",fontFamily:"inherit",minHeight:40,
+                ...(o.sub!==undefined?{display:"flex",alignItems:"baseline",gap:10}:{})}}>
+              {o.sub===undefined?o.label:(
+                <>
+                  <span style={{flex:1,minWidth:0,overflowWrap:"anywhere" as const}}>{o.label}</span>
+                  {o.sub&&o.sub.trim()
+                    ?<span style={{flexShrink:0,maxWidth:"45%",textAlign:"right" as const,overflowWrap:"anywhere" as const,fontWeight:800,color:WARNA.tinta}}>{o.sub.trim()}</span>
+                    :<span style={{flexShrink:0,fontWeight:500,color:WARNA.redup}}>{subKosong??""}</span>}
+                </>
+              )}
             </button>
           ))}
         </div>

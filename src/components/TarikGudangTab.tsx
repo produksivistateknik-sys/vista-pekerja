@@ -4,6 +4,7 @@ import { supabase } from "../lib/supabase";
 import { SectionCard, EmptyState, DatePickerField } from "./gudang/GudangUI";
 import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
 import { getLocalDateStr, rentangHariLokal } from "../lib/dateHelpers";
+import { BarisMerk } from "./MerkPermintaanTampil";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB TARIK (dalam GudangHome) - READ-ONLY sejak 17 Agu 2026. Konfirmasi
@@ -130,7 +131,7 @@ export function TarikGudangTab(){
                       <div style={{fontSize:10,color:WARNA.redup,whiteSpace:"nowrap",flexShrink:0}}>Diminta: {fmtDateTime(r.perm.created_at)}</div>
                     </div>
                     <div style={{display:"flex",alignItems:"center",gap:8,background:"#f8fafc",borderRadius:9,padding:"9px 10px"}}>
-                      <span style={{flex:1,minWidth:0,fontSize:13,fontWeight:700,color:"#334155"}}>{r.nama_komponen} <span style={{color:"#64748b",fontWeight:500}}>×{r.qty}{r.satuan?` ${r.satuan}`:""}</span></span>
+                      <span style={{flex:1,minWidth:0,fontSize:13,fontWeight:700,color:"#334155"}}>{r.nama_komponen} <span style={{color:"#64748b",fontWeight:500}}>×{r.qty}{r.satuan?` ${r.satuan}`:""}</span><BarisMerk it={r}/></span>
                       {r.sudah_diambil?(
                         <span style={{flexShrink:0,background:"#f0fdf4",color:"#16a34a",borderRadius:20,padding:"4px 10px",fontSize:10.5,fontWeight:700,whiteSpace:"nowrap" as const,textAlign:"right" as const}}>
                           ✓ Sudah Diambil
