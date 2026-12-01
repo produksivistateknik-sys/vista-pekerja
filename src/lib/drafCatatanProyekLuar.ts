@@ -61,8 +61,11 @@ export async function kirimCatatan(kunci: string, d: { teks: string; dasar: stri
 // Kirim semua draf yang tertunda (dipanggil saat sinyal kembali / aplikasi dibuka / layar Proyek Luar dibuka).
 // `kecuali` = kunci draf yang kotak catatannya sedang terbuka - kotak itu mengirim sendiri (dasar-nya selalu terbaru).
 let sedangKirim = false
-export async function kirimSemuaDraf(kecuali?: string | null): Promise<{ terkirim: string[]; bentrok: string[]; ditolak: { kunci: string; error: any }[] }> {
-  const hasil = { terkirim: [] as string[], bentrok: [] as string[], ditolak: [] as { kunci: string; error: any }[] }
+// (2 Des 2026, kalimat berfoto) server menolak jalur catatan lama (saklar tolak_catatan_lama, PT426) -> draf entri TIDAK dibuang tapi
+// dikembalikan di `usang` (teks utuh) supaya pemanggil mengalihkannya ke kalimat (lib/drafKalimatProyekLuar alihkanDrafCatatanLama).
+export const ditolakVersiLama = (e: any) => String(e?.code || '') === 'PT426' || /versi lama/i.test(String(e?.message || ''))
+export async function kirimSemuaDraf(kecuali?: string | null): Promise<{ terkirim: string[]; bentrok: string[]; ditolak: { kunci: string; error: any }[]; usang: { kunci: string; d: DrafCatatan }[] }> {
+  const hasil = { terkirim: [] as string[], bentrok: [] as string[], ditolak: [] as { kunci: string; error: any }[], usang: [] as { kunci: string; d: DrafCatatan }[] }
   if (sedangKirim) return hasil
   sedangKirim = true
   try {
@@ -71,6 +74,7 @@ export async function kirimSemuaDraf(kecuali?: string | null): Promise<{ terkiri
       const r = await kirimCatatan(k, d)
       if (r.status === 'ok') { hapusDraf(k, d.teks); hasil.terkirim.push(k) }
       else if (r.status === 'bentrok') { const m = bacaSemuaDraf(); if (m[k]) { m[k] = { ...m[k], bentrok: true }; tulisSemua(m) } hasil.bentrok.push(k) }
+      else if (r.status === 'ditolak' && String(k).startsWith('e') && ditolakVersiLama(r.error)) hasil.usang.push({ kunci: k, d })
       else if (r.status === 'ditolak') { console.error('[draf catatan Proyek Luar] ditolak server:', k, r.error); hapusDraf(k); hasil.ditolak.push({ kunci: k, error: r.error }) }
       else break                                           // masih tanpa sinyal -> berhenti, coba lagi nanti
     }
