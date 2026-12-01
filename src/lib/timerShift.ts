@@ -7,6 +7,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from 'react'
 import { hariKerjaWib } from './tanggalWib'
+import { laporError } from './laporError'
 
 // TANGGAL SESI SHIFT (12 Nov 2026, keputusan user opsi A): localStorage sesi {tanggal, shift, shiftSet} memakai HARI
 // KERJA WIB (00.00-06.59 = hari sebelumnya) - aturan yang SAMA dgn pembanding bacaShiftSesi. Ditetapkan saat operator
@@ -24,9 +25,31 @@ export const labelHariKerja = (tgl: string): string => {
 // Simpan pilihan shift sesi (gerbang awal App, setup OperatorView, banner pilih ulang) + kabari App & Tugas Saya di tab
 // yang sama (event "storage" bawaan hanya untuk tab lain).
 export const EVENT_SESI_SHIFT = 'vp-sesi-shift'
-export function simpanSesiShift(wsKey: string, shift: string) {
-  try { localStorage.setItem(wsKey, JSON.stringify({ tanggal: tanggalSesiKerja(), shift, shiftSet: true })) } catch { /* mode privat: tetap jalan */ }
+// (1 Des 2026) juga menulis SHIFT TERKONFIRMASI hari kerja ini (kunciShiftAktif) - SEBELUM event dikirim - dan
+// mengembalikan shift terkonfirmasi sebelumnya utk hari kerja yang sama (null = belum ada / hari kerja baru).
+export function simpanSesiShift(wsKey: string, shift: string): string | null {
+  const hk = tanggalSesiKerja()
+  const lama = shiftAktifHariIni(wsKey, hk)
+  try { localStorage.setItem(wsKey, JSON.stringify({ tanggal: hk, shift, shiftSet: true })) } catch { /* mode privat: tetap jalan */ }
+  try { localStorage.setItem(kunciShiftAktif(wsKey), JSON.stringify({ tanggal: hk, shift: String(shift) })) } catch { /* mode privat */ }
   try { window.dispatchEvent(new Event(EVENT_SESI_SHIFT)) } catch { /* lingkungan tanpa window */ }
+  return lama
+}
+
+// SHIFT TERKONFIRMASI (1 Des 2026, tinjauan bug-detector ganti shift): kunci terpisah yang HANYA ditulis saat operator
+// benar-benar memilih (simpanSesiShift). Kunci sesi utama ikut ditulis layar setup Tugas Saya selama pilihan masih
+// di-toggle (shiftSet:false) - tidak bisa dipakai sbg "shift sebelum diganti" maupun label chip.
+const kunciShiftAktif = (wsKey: string) => `${wsKey}_shift_aktif`
+/** Shift yang sudah DIKONFIRMASI utk hari kerja ini di HP ini; null = belum memilih utk hari kerja ini. */
+export function shiftAktifHariIni(wsKey: string, hariKerja: string = tanggalSesiKerja()): string | null {
+  if (!wsKey) return null
+  try {
+    const a = JSON.parse(localStorage.getItem(kunciShiftAktif(wsKey)) || '{}')
+    if (a?.tanggal === hariKerja && a?.shift) return String(a.shift)
+    // HP yang memilih shift sebelum fitur ini ada: kunci sesi utama yg sudah dikonfirmasi hari ini.
+    const s = JSON.parse(localStorage.getItem(wsKey) || '{}')
+    return s?.shiftSet === true && s?.tanggal === hariKerja && s?.shift ? String(s.shift) : null
+  } catch { return null }
 }
 
 // PERLU PILIH ULANG (keputusan user 12 Nov butir 1-2): sesi PERNAH memilih shift tapi hari kerjanya sudah berganti
@@ -96,7 +119,10 @@ export function bacaShiftSesi(wsKey: string, hariKerja: string = hariKerjaWib())
   if (!wsKey) return null
   try {
     const saved = JSON.parse(localStorage.getItem(wsKey) || '{}')
-    return saved?.shiftSet && saved?.tanggal === hariKerja ? shiftSah(saved.shift) : null
+    if (saved?.shiftSet && saved?.tanggal === hariKerja) return shiftSah(saved.shift)
+    // (1 Des 2026) layar setup Tugas Saya dibuka ("Ganti Shift") lalu ditinggal: shiftSet:false di kunci sesi, padahal
+    // shift hari ini sudah dikonfirmasi -> pakai shift terkonfirmasi (dulu timer saat itu tersimpan shift NULL).
+    return shiftSah(shiftAktifHariIni(wsKey, hariKerja))
   } catch { return null }
 }
 
@@ -153,21 +179,31 @@ export function ringkasPerangkat(ua: string = typeof navigator !== 'undefined' ?
 
 /** Catat satu perubahan shift ke activity_log. Gagal mencatat TIDAK membatalkan perubahan (shift sudah tersimpan di HP). */
 export async function catatGantiShift(supabase: any, p: {
-  nama: string; dari: string | null; ke: string; jalur: string; hariKerja: string; timerBerjalan: number | null; hariKerjaBaru?: boolean
+  nama: string; dari: string | null; ke: string; jalur: string; hariKerja: string; timerBerjalan: number | null
 }): Promise<boolean> {
   const { error } = await supabase.from('activity_log').insert({
     user_name: p.nama, action: 'GANTI SHIFT', module: 'operator', halaman: 'Vista Pekerja',
-    description: `Shift ${p.dari ?? '-'} -> Shift ${p.ke} · hari kerja ${p.hariKerja}${p.hariKerjaBaru ? ' (hari kerja baru)' : ''} · jalur ${p.jalur}`
+    description: `Shift ${p.dari ?? '-'} -> Shift ${p.ke} · hari kerja ${p.hariKerja} · jalur ${p.jalur}`
       + ` · timer berjalan ${p.timerBerjalan ?? 'tidak terbaca'} · perangkat ${ringkasPerangkat()}`,
   })
-  if (error) { console.error('[ganti shift] gagal mencatat ke activity_log:', error); return false }
+  if (error) {
+    console.error('[ganti shift] gagal mencatat ke activity_log:', error)
+    laporError('supabase_error', error, { aksi: 'catat GANTI SHIFT', dari: p.dari, ke: p.ke, jalur: p.jalur })
+    return false
+  }
   return true
 }
 
-/** Shift & hari kerja yang tersimpan di HP sebelum diganti (untuk kolom "dari" di jejak). */
-export function bacaSesiTersimpan(wsKey: string): { shift: string | null; tanggal: string | null; shiftSet: boolean } {
-  try {
-    const s = JSON.parse(localStorage.getItem(wsKey) || '{}')
-    return { shift: s?.shift ? String(s.shift) : null, tanggal: s?.tanggal || null, shiftSet: s?.shiftSet === true }
-  } catch { return { shift: null, tanggal: null, shiftSet: false } }
+/**
+ * SATU-SATUNYA jalur menetapkan shift (layar setup App & Tugas Saya, banner hari kerja baru, chip Beranda).
+ * Jejak "GANTI SHIFT" dicatat bila & hanya bila hari kerja ini SUDAH punya shift terkonfirmasi lain (pilihan pertama /
+ * hari kerja baru / memilih shift yang sama = bukan pergantian). Pencatatan berjalan di latar - tidak menahan layar.
+ */
+export function tetapkanShift(supabase: any, p: { wsKey: string; shift: string; jalur: string; user: any }): void {
+  const hk = tanggalSesiKerja()
+  const lama = simpanSesiShift(p.wsKey, p.shift)
+  if (!lama || lama === String(p.shift)) return
+  void hitungTimerBerjalan(supabase, p.user?.id)
+    .then(n => catatGantiShift(supabase, { nama: p.user?.nama || p.user?.name || 'Operator', dari: lama, ke: String(p.shift), jalur: p.jalur, hariKerja: hk, timerBerjalan: n }))
+    .catch(e => console.error('[ganti shift] gagal mencatat:', e))
 }

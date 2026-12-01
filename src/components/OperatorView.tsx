@@ -8,7 +8,7 @@ import { withRetry, alertGagalSimpan, klasifikasiErrorSimpan, ringkasAlasanGagal
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 import { hariKerjaWib } from "../lib/tanggalWib";
-import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, simpanSesiShift, tahanTimerBaru, EVENT_SESI_SHIFT, hitungTimerBerjalan, catatGantiShift } from "../lib/timerShift";
+import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, tahanTimerBaru, EVENT_SESI_SHIFT, tetapkanShift } from "../lib/timerShift";
 import { WARNA } from "../lib/warnaTema";
 import { catatPersenTimerBusbar } from "../lib/persenTimerBusbar";
 import { saringTimerKartu, timerMilikKartu } from "../lib/timerKartu";
@@ -196,19 +196,11 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   useEffect(()=>{tanggalSesiRef.current=tanggalSesi;},[tanggalSesi]);
   // Konfirmasi setup shift: simpanSesiShift juga mengabari App (chip/banner). Ganti hari kerja saat terbuka TIDAK lagi
   // mengganti layar ini dgn gerbang (keputusan user 12 Nov): App menampilkan BannerPilihShift, startTimer ditahan.
-  // (1 Des 2026) pergantian shift lewat "Ganti Shift" Tugas Saya ikut dicatat (activity_log GANTI SHIFT, lib/timerShift) -
-  // hanya bila hari kerja yang sama SUDAH punya shift lain (pilihan pertama / hari kerja baru bukan pergantian).
-  // Shift SEBELUM "Ganti Shift" ditekan - dicatat saat tombol ditekan, karena efek simpan di bawah langsung menulis
-  // shiftSet:false + pilihan baru ke localStorage selama layar setup terbuka.
-  const shiftSebelumGantiRef=useRef<{shift:string;tanggal:string}|null>(null);
-  const bukaGantiShift=()=>{shiftSebelumGantiRef.current={shift:String(shift),tanggal:tanggalSesi};setShiftSet(false);};
-  const mulaiSesiShift=()=>{
-    const lama=shiftSebelumGantiRef.current;shiftSebelumGantiRef.current=null;const hk=tanggalSesiKerja();
-    setTanggalSesi(hk);setShiftSet(true);simpanSesiShift(wsKey,shift);
-    if(lama&&lama.tanggal===hk&&lama.shift!==String(shift)){
-      void hitungTimerBerjalan(supabase,user?.id).then(n=>catatGantiShift(supabase,{nama:user.nama||user.name||"Operator",dari:lama.shift,ke:String(shift),jalur:"Tugas Saya",hariKerja:hk,timerBerjalan:n}));
-    }
-  };
+  // (1 Des 2026) lewat tetapkanShift (lib/timerShift, satu jalur dgn chip Beranda & layar setup App): pergantian shift
+  // di hari kerja yang sama dicatat ke activity_log "GANTI SHIFT" (dibandingkan dgn shift TERKONFIRMASI, bukan isi
+  // localStorage yang ikut ditulis layar setup ini selama pilihan masih di-toggle).
+  const bukaGantiShift=()=>setShiftSet(false);
+  const mulaiSesiShift=()=>{setTanggalSesi(tanggalSesiKerja());setShiftSet(true);tetapkanShift(supabase,{wsKey,shift:String(shift),jalur:"Tugas Saya",user});};
   useEffect(()=>{
     // Simpan tanggal SESI (hari kerja saat shift dipilih), BUKAN viewDate - viewDate bisa
     // berubah bebas kalau operator navigasi lihat hari lain (tombol prev/next), dan itu gak

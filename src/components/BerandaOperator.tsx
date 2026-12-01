@@ -21,6 +21,10 @@ const CSS = `
 .bop-status-btn{width:44px;height:44px;flex-shrink:0;border:1px solid #ffffff40;border-radius:10px;background:#ffffff20;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px;color:#fff}
 .bop-chip-status{background:#ffffff25;color:#fff;border:1px solid #ffffff40;border-radius:20px;padding:2px 10px;font-size:11px;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bop-hal{font-size:11.5px;color:#ffffffcc}
+.bop-chip-shift{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:40px;padding:4px 5px 4px 12px;border:0;border-radius:20px;background:#fff;color:#1b57c0;font:inherit;font-size:12px;font-weight:800;cursor:pointer;box-shadow:0 1px 3px rgba(18,48,107,.25)}
+.bop-chip-shift-teks{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bop-chip-shift-ganti{flex:none;background:#dbeafe;color:#1b57c0;border-radius:14px;padding:4px 9px;font-size:11px;font-weight:800}
+.bop-chip-shift:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .bop{--ink:#12306b;--mut:#5a6a89;--ln:#e3eaf6;--ac:#1f6fe5;color-scheme:light;color:var(--ink);max-width:640px;margin:0 auto;padding:6px 16px 18px;display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:1.35;letter-spacing:0;text-align:left}
 .bop-wc{border-radius:22px;padding:18px;background:linear-gradient(135deg,#f0f6ff,#dcebff);border:1px solid var(--ln);display:flex;justify-content:space-between;gap:12px;overflow:hidden}
 .bop-wc-l{min-width:0;display:flex;flex-direction:column;gap:12px;justify-content:space-between}
