@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useKoneksiStatus } from "../../lib/koneksi";
 import { isPushSupported, subscribeToPush, unsubscribeFromPush, getPushStatus, type PushStatus } from "../../lib/pushNotif";
 import { getLocalDateStr } from "../../lib/dateHelpers";
@@ -141,9 +141,15 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
   const[query,setQuery]=useState(()=>teksOpsi(options.find(o=>o.id===value)));
   const[open,setOpen]=useState(false);
   const[highlight,setHighlight]=useState(0);
+  // (1 Des 2026) true = value dikosongkan karena operator MENGETIK (bukan dari luar) - teks ketikan jangan ikut dihapus.
+  // Dulu menghapus 1 huruf setelah memilih langsung mengosongkan seluruh kotak; kini kotak berisi "NAMA · MERK" sehingga
+  // operator lebih sering mengedit sebagian (mis. ganti merk).
+  const ketikRef=useRef(false);
 
   // Sinkronkan teks yang ditampilkan kalau `value` berubah dari luar (mis. form direset).
   useEffect(()=>{
+    if(ketikRef.current&&!value){ketikRef.current=false;return;}
+    ketikRef.current=false;
     setQuery(teksOpsi(options.find(o=>o.id===value)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[value]);
@@ -163,7 +169,7 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
   // Teks cari (label + sub, huruf kecil, versi tanpa spasi) dihitung SEKALI per daftar opsi - bukan tiap ketikan -
   // supaya menambah merk tidak membuat pencarian lebih lambat dari dulu.
   const indeks=useMemo(()=>options.map(o=>{
-    const t=(o.label+(o.sub?" "+o.sub:"")).toLowerCase();
+    const t=(o.label+(o.sub&&o.sub.trim()?" "+o.sub.trim():"")).toLowerCase();
     return{o,t,tNs:stripSpace(t),tTampil:teksOpsi(o).toLowerCase()};
   }),[options]);
   const filtered=q?indeks.filter(x=>x.t.includes(q)||x.tNs.includes(qNoSpace)||x.tTampil.includes(q)).slice(0,150).map(x=>x.o):[];
@@ -189,7 +195,7 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
           setQuery(e.target.value);
           setHighlight(0);
           setOpen(true);
-          if(value)onChange("","");
+          if(value){ketikRef.current=true;onChange("","");}
         }}
         onFocus={()=>setOpen(true)}
         onBlur={()=>setOpen(false)}
@@ -206,7 +212,7 @@ export function SearchableSelect({options,value,onChange,placeholder,disabled,st
             <button key={o.id} type="button" onMouseDown={(e:any)=>e.preventDefault()} onClick={()=>pick(o)}
               style={{display:"block",width:"100%",textAlign:"left" as const,padding:"9px 12px",border:"none",
                 borderBottom:"1px solid #f1f5f9",background:i===highlight?"#eff6ff":"#fff",color:"#334155",
-                fontSize:12.5,fontWeight:600,cursor:"pointer",fontFamily:"inherit",
+                fontSize:12.5,fontWeight:600,cursor:"pointer",fontFamily:"inherit",minHeight:40,
                 ...(o.sub!==undefined?{display:"flex",alignItems:"baseline",gap:10}:{})}}>
               {o.sub===undefined?o.label:(
                 <>
