@@ -8,6 +8,8 @@
 //    Salin ke kotak / Buang). Kalimat yang sedang diubah lalu dihapus orang lain -> kotak ubah tetap tampil (Buang / Jadikan baru).
 //  - Foto tertunda (antrean offline) membawa kalimat_id-nya; foto lama / antrean aplikasi lama tanpa kalimat_id = "Foto lainnya".
 //  - Bukan pemilik / proyek Selesai: hanya baca (kalimat + foto) + tulisan milik sendiri yang belum tersimpan (bisa dibuang).
+// (2 Des 2026, Tahap 5) PINDAHKAN FOTO: mode pilih banyak (ketuk foto = pilih), tujuan kalimat mana pun di entri ini atau
+//  "Foto lainnya" -> RPC pindahkan_foto_proyek_luar (pemilik entri, proyek Berlangsung; kalimat tujuan dihapus orang lain -> PT409).
 // Aturan kalimat & kelompok foto: lib/proyekLuarKalimat (IDENTIK dgn vista-teknik).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState } from "react";
@@ -23,6 +25,7 @@ import { drafKalimatMilik, simpanDrafKalimat, hapusDrafKalimat, kirimDrafKalimat
 
 export const EVENT_SIMPAN_KALIMAT_PL = "simpan-kalimat-pl"; // tombol Simpan proyek -> kotak ketik & ubah yang terbuka dikirim
 export const MAKS_FOTO_PER_KALIMAT = 20;
+const EVENT_PINDAH_PL = "pindah-foto-pl-mulai"; // hanya satu entri dalam mode pindah foto
 
 type Props = {
   p: any; e: any; kalimat: KalimatPL[]; user: any; bisaUbah: boolean
@@ -42,6 +45,7 @@ const tombolAksi = (warna: string, latar = "#fff", garis = "#e2e8f0", mati = fal
   flex: "1 1 0", minWidth: 0, minHeight: 44, whiteSpace: "nowrap" as const, padding: "8px 6px", borderRadius: 10, border: `1.5px solid ${garis}`, background: latar, color: warna,
   fontSize: 12.5, fontWeight: 700, cursor: mati ? "default" : "pointer", fontFamily: "inherit", opacity: mati ? .55 : 1,
   display: "flex", alignItems: "center", justifyContent: "center", gap: 4 });
+const tglLokal = (t: string) => { const d = new Date(`${t}T00:00:00`); return isNaN(d.getTime()) ? t : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }); };
 const KOTAK_TEKS = { width: "100%", boxSizing: "border-box" as const, padding: 10, borderRadius: 10, fontSize: 16, lineHeight: 1.45, fontFamily: "inherit",
   resize: "vertical" as const, background: "#fff", color: "#1e293b" };
 
@@ -58,6 +62,8 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
   const [, setTik] = useState(0);              // render ulang saat draf HP berubah (kiriman tertunda / ditolak)
   const [proses, setProses] = useState(false);
   const [hapus, setHapus] = useState<{ k: KalimatPL; nFoto: number } | null>(null);
+  const [pindahState, setPindah] = useState<{ pilih: Set<string>; tujuan: string } | null>(null); // mode pindah foto
+  const pindah = bisaUbah ? pindahState : null;   // proyek jadi Selesai / bukan pemilik -> mode otomatis mati
   const prosesRef = useRef(false);
   const onBerubahRef = useRef(onBerubah); useEffect(() => { onBerubahRef.current = onBerubah; });
   const editRef = useRef(edit); useEffect(() => { editRef.current = edit; });
@@ -149,6 +155,32 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
   const salinKeKotak = (k: string, teks: string) => { const v = [teksBaru.trim(), teks].filter(Boolean).join("\n"); ubahTeksBaru(v); hapusDrafKalimat(k); };
   const buang = (k: string, teks: string) => { if (confirm(`Buang tulisan ini dari HP?\n\n"${teks.slice(0, 300)}"`)) { hapusDrafKalimat(k); if (edit && k === kunciUbah(edit.id)) setEdit(null); } };
 
+  // ── pindahkan foto (pilih banyak) ──
+  const urlAda = new Set((Array.isArray(e.foto) ? e.foto : []).map((f: any) => String(f?.url || "")));
+  const pilihSah = pindah ? [...pindah.pilih].filter((u) => urlAda.has(u)) : [];          // foto yang sudah tidak ada tidak ikut
+  const tujuanSah = !!pindah && (pindah.tujuan === "lainnya" || kalimat.some((k) => String(k.id) === pindah.tujuan));
+  const mulaiPindah = () => { try { window.dispatchEvent(new CustomEvent(EVENT_PINDAH_PL, { detail: entriId })); } catch { /* tanpa window */ } setPindah({ pilih: new Set(), tujuan: "" }); };
+  useEffect(() => {   // entri lain masuk mode pindah -> mode di entri ini ditutup (hanya satu bilah bawah)
+    const lain = (ev: Event) => { if (Number((ev as CustomEvent).detail) !== entriId) setPindah(null); };
+    window.addEventListener(EVENT_PINDAH_PL, lain); return () => window.removeEventListener(EVENT_PINDAH_PL, lain);
+  }, [entriId]);
+  const togglePilih = (url: string) => setPindah((x) => { if (!x) return x; const n = new Set(x.pilih); if (n.has(url)) n.delete(url); else n.add(url); return { ...x, pilih: n }; });
+  const jalankanPindah = async () => {
+    if (!pindah || prosesRef.current || !pilihSah.length || !tujuanSah) return;
+    const kalimatId = pindah.tujuan === "lainnya" ? null : Number(pindah.tujuan);
+    mulai();
+    const { data, error } = await supabase.rpc("pindahkan_foto_proyek_luar" as any, { p_entri_id: entriId, p_urls: pilihSah, p_kalimat_id: kalimatId, p_oleh: oleh, p_pekerja_id: pid, p_admin: false } as any);
+    akhir();
+    if (error) {
+      if (String((error as any).code || "") === "PT409") { setPindah((x) => (x ? { ...x, tujuan: "" } : x)); alert("Kalimat tujuan sudah dihapus orang lain - pilih tujuan lain."); onBerubah(); return; }
+      alertGagalSimpan(error, `Pindahkan foto Proyek Luar entri ${entriId}`, { aksi: "pindahkan foto proyek luar", catatanServer: "Foto belum dipindah. Proyek yang sudah Selesai tidak bisa diubah dari aplikasi ini.", catatanKoneksi: "Foto BELUM dipindah - coba lagi saat sinyal ada." });
+      return;
+    }
+    const n = Number((data as any)?.dipindah) || 0;
+    setPindah(null); onBerubah();
+    if (!n) alert("Foto sudah berada di tujuan itu - tidak ada yang berubah.");
+  };
+
   // ── hapus kalimat ──
   const jalankanHapus = async (mode: "pindahkan" | "hapus_semua") => {
     if (!hapus || prosesRef.current) return;
@@ -185,16 +217,24 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
   const sibukUnggah = mengunggah !== undefined;
   const gridFoto = (fotos: FotoKalimatPL[], lbl: string) => fotos.length > 0 && (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6, marginTop: 8 }}>
-      {fotos.map((f, fi) => (
-        <div key={`${f.url}#${fi}`} style={{ position: "relative", aspectRatio: "1", borderRadius: 8, overflow: "hidden", background: "#f1f5f9" }}>
-          <button type="button" onClick={() => onLihatFoto(fotos, fi, lbl)} aria-label={`Lihat foto ${fi + 1}`} style={{ width: "100%", height: "100%", padding: 0, border: 0, background: "none", cursor: "pointer" }}>
+      {fotos.map((f, fi) => {
+        const dipilih = !!pindah && pindah.pilih.has(f.url);
+        return (
+        <div key={`${f.url}#${fi}`} style={{ position: "relative", aspectRatio: "1", borderRadius: 8, overflow: "hidden", background: "#f1f5f9",
+          outline: dipilih ? `3px solid ${WARNA.aksen}` : "none", outlineOffset: -3 }}>
+          <button type="button" onClick={() => (pindah ? togglePilih(f.url) : onLihatFoto(fotos, fi, lbl))} aria-pressed={pindah ? dipilih : undefined}
+            aria-label={pindah ? `Foto ${fi + 1}${dipilih ? ", terpilih" : ""} - ketuk untuk ${dipilih ? "lepas" : "pilih"}` : `Lihat foto ${fi + 1}`}
+            style={{ width: "100%", height: "100%", padding: 0, border: 0, background: "none", cursor: "pointer", opacity: pindah && !dipilih ? .7 : 1 }}>
             <ThumbMedia url={f.url} thumb={f.thumb} video={isVideoFoto(f as any)} />
           </button>
-          {bisaUbah && <button type="button" onClick={() => onHapusFoto(f)} aria-label={`Hapus foto ${fi + 1}`} style={{ position: "absolute", top: 0, right: 0, width: 40, height: 40, borderRadius: 99,
+          {pindah && <span aria-hidden="true" style={{ position: "absolute", top: 4, right: 4, width: 26, height: 26, borderRadius: 99, pointerEvents: "none", display: "flex", alignItems: "center", justifyContent: "center",
+            background: dipilih ? WARNA.aksen : "rgba(255,255,255,.92)", border: `2px solid ${WARNA.aksen}`, color: "#fff", fontSize: 15, fontWeight: 900 }}>{dipilih ? "✓" : ""}</span>}
+          {bisaUbah && !pindah && <button type="button" onClick={() => onHapusFoto(f)} aria-label={`Hapus foto ${fi + 1}`} style={{ position: "absolute", top: 0, right: 0, width: 40, height: 40, borderRadius: 99,
             background: "rgba(15,23,42,0.7)", color: "#fff", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <i className="ti ti-x" style={{ fontSize: 16 }} /></button>}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
   const tombolFoto = (kalimatId: number | null, teks: string) => (
@@ -264,7 +304,7 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
                 </div>
                 {gridFoto(fotos, `${label} · kalimat ${i + 1}`)}
                 {fotos.length === 0 && !sedangUbah && <div style={{ fontSize: 11.5, color: WARNA.redup, marginTop: 4 }}>Belum ada foto</div>}
-                {bisaUbah && !sedangUbah && (
+                {bisaUbah && !sedangUbah && !pindah && (
                   <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
                     {tombolFoto(k.id, "+ Foto")}
                     <button type="button" onClick={() => mulaiUbah(k)} disabled={!!edit || proses} aria-label={`Ubah kalimat ${i + 1}`} style={tombolAksi("#334155", "#fff", "#cbd5e1", !!edit || proses)}>Ubah</button>
@@ -323,10 +363,42 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
         <div style={{ marginTop: 12, padding: "10px", borderRadius: 10, background: "#f8fafc", border: "1px dashed #cbd5e1" }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>Foto lainnya (belum dikaitkan ke kalimat){lainnya.length ? ` · ${lainnya.length}` : ""}</div>
           {gridFoto(lainnya, `${label} · foto lainnya`)}
-          {bisaUbah && <div style={{ display: "flex", marginTop: 8 }}>{tombolFoto(null, "+ Foto tanpa kalimat")}</div>}
+          {pindah && lainnya.length > 0 && <div style={{ display: "flex", marginTop: 8 }}>
+            <button type="button" onClick={() => setPindah({ ...pindah, pilih: new Set([...pindah.pilih, ...lainnya.map((f) => f.url)]) })} disabled={proses}
+              style={tombolAksi(WARNA.aksenTeks, "#eff6ff", "#bfdbfe", proses)}>Pilih semua foto lainnya ({lainnya.length})</button></div>}
+          {bisaUbah && !pindah && <div style={{ display: "flex", marginTop: 8 }}>{tombolFoto(null, "+ Foto tanpa kalimat")}</div>}
           {gagalBaris(null)}
         </div>
       )}
+
+      {bisaUbah && !pindah && kalimat.length > 0 && (Array.isArray(e.foto) ? e.foto.length : 0) > 0 && (
+        <div style={{ display: "flex", marginTop: 8 }}>
+          <button type="button" onClick={mulaiPindah} disabled={proses || !!edit || sibukUnggah}
+            style={tombolAksi("#334155", "#fff", "#cbd5e1", proses || !!edit || sibukUnggah)}><i className="ti ti-arrows-exchange" style={{ fontSize: 15 }} /> Pindahkan foto ke kalimat lain</button>
+        </div>
+      )}
+
+      {pindah && (
+        <div role="region" aria-label="Pindahkan foto" style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 9990, background: "#fff", color: "#1e293b", colorScheme: "light",
+          borderTop: `3px solid ${WARNA.aksen}`, boxShadow: "0 -6px 18px rgba(15,23,42,.18)", padding: "10px 12px calc(10px + env(safe-area-inset-bottom))", boxSizing: "border-box" }}>
+          <div style={{ maxWidth: 520, margin: "0 auto", display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ fontSize: 13, fontWeight: 800 }}>Pindahkan foto · {pilihSah.length} dipilih</div>
+            <div style={{ fontSize: 11.5, color: WARNA.redup, marginTop: -6 }}>Pekerjaan {tglLokal(e.tanggal)} - ketuk foto untuk memilih</div>
+            <select value={tujuanSah ? pindah.tujuan : ""} onChange={(ev) => setPindah({ ...pindah, tujuan: ev.target.value })} disabled={proses} aria-label="Pindahkan ke"
+              style={{ width: "100%", minHeight: 44, padding: "8px 10px", borderRadius: 10, border: "1.5px solid #cbd5e1", fontSize: 16, background: "#fff", color: "#1e293b", boxSizing: "border-box" }}>
+              <option value="">Pindahkan ke... (pilih tujuan)</option>
+              {kalimat.map((k, i) => { const t = teksKalimatTampil(k.teks); return <option key={k.id} value={String(k.id)}>{`Kalimat ${i + 1}: ${t.slice(0, 50)}${t.length > 50 ? "…" : ""}`}</option>; })}
+              <option value="lainnya">Foto lainnya (lepas dari kalimat)</option>
+            </select>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" onClick={() => setPindah(null)} disabled={proses} style={tombolAksi("#475569", "#fff", "#e2e8f0", proses)}>Batal</button>
+              <button type="button" onClick={jalankanPindah} disabled={proses || !pilihSah.length || !tujuanSah}
+                style={tombolAksi("#fff", WARNA.aksen, WARNA.aksen, proses || !pilihSah.length || !tujuanSah)}>{proses ? "Memindah..." : `Pindahkan ${pilihSah.length || ""} foto`}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {pindah && <div aria-hidden="true" style={{ height: "calc(200px + env(safe-area-inset-bottom))" }} />}
 
       {hapus && (
         <div onClick={() => { if (!proses) setHapus(null); }} style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
