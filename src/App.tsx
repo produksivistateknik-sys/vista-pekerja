@@ -44,9 +44,10 @@ import { InventarisOperatorView } from "./components/InventarisOperatorView";
 import { WoDigitalView } from "./components/WoDigitalView";
 import { ProduksiStokView } from "./components/ProduksiStokView";
 import { bacaSemuaPerPotongan } from "./lib/bacaSemua";
-import { tanggalSesiKerja, simpanSesiShift, usePerluPilihShift, labelHariKerja, EVENT_SESI_SHIFT } from "./lib/timerShift";
+import { tanggalSesiKerja, tetapkanShift, shiftAktifHariIni, usePerluPilihShift, labelHariKerja, EVENT_SESI_SHIFT } from "./lib/timerShift";
 import { hariIniWib } from "./lib/tanggalWib";
 import { BannerPilihShift } from "./components/BannerPilihShift";
+import { GantiShiftSheet } from "./components/GantiShiftSheet";
 // Tahap yang mungkin dipakai Produksi Stok (sama dgn CHECK tabel produksi_stok_tahap) - dipakai
 // nentuin sub-bagian mana yang dapat tile menu-nya.
 const TAHAP_PRODUKSI_STOK=["POTONG","BENDING","STEL","FINISHING","RENDAM","PAINTING"];
@@ -120,6 +121,7 @@ export default function App(){
   const [gateShift,setGateShift]=useState(()=>{
     if(!wsKey)return "1";
     try{
+      const aktif=shiftAktifHariIni(wsKey); if(aktif)return aktif; // (1 Des 2026) shift terkonfirmasi didahulukan
       const saved=JSON.parse(localStorage.getItem(wsKey)||"{}");
       return saved.tanggal===tanggalSesiKerja()&&saved.shift?saved.shift:"1";
     }catch{return "1";}
@@ -132,19 +134,25 @@ export default function App(){
   const [gateShiftSet,setGateShiftSet]=useState(()=>{
     if(!wsKey)return false;
     try{
+      if(shiftAktifHariIni(wsKey))return true; // (1 Des 2026) sudah dikonfirmasi hari ini (setup Tugas Saya ditinggal terbuka)
       const saved=JSON.parse(localStorage.getItem(wsKey)||"{}");
       return saved.tanggal===tanggalSesiKerja()?!!saved.shiftSet:false;
     }catch{return false;}
   });
   const mulaiKerja=()=>{
     setGateShiftSet(true);
-    simpanSesiShift(wsKey,gateShift);
+    tetapkanShift(supabase,{wsKey,shift:gateShift,jalur:"layar setup",user}); // (1 Des 2026) jejak bila ganti shift hari ini
   };
   const perluPilihShift=usePerluPilihShift(wsKey,!!wsKey&&user?.divisi!=="gudang");
+  // (1 Des 2026, keputusan user) chip Shift di header bisa ditekan -> GantiShiftSheet (boleh kapan saja, dicatat).
+  const[gantiShiftBuka,setGantiShiftBuka]=useState(false);
+  // Shift terkonfirmasi hari kerja ini (dibaca tiap render - header ikut dirender ulang tiap jam berdetak); null = belum memilih.
+  const shiftAktif=wsKey?shiftAktifHariIni(wsKey):null;
   // Chip header ikut pilihan shift terbaru (banner / Ganti Shift di Tugas Saya / tab lain), hanya utk hari kerja ini.
   useEffect(()=>{
     if(!wsKey)return;
-    const sinkron=()=>{try{const saved=JSON.parse(localStorage.getItem(wsKey)||"{}");if(saved.tanggal===tanggalSesiKerja()&&saved.shift)setGateShift(saved.shift);}catch{/* abaikan */}};
+    // (1 Des 2026) shift TERKONFIRMASI (bukan pilihan yang masih di-toggle di layar setup Tugas Saya).
+    const sinkron=()=>{const a=shiftAktifHariIni(wsKey);if(a)setGateShift(a);};
     window.addEventListener(EVENT_SESI_SHIFT,sinkron);window.addEventListener("storage",sinkron);
     return()=>{window.removeEventListener(EVENT_SESI_SHIFT,sinkron);window.removeEventListener("storage",sinkron);};
   },[wsKey]);
@@ -495,7 +503,13 @@ export default function App(){
             <KoneksiBadge/>
             <AntreanBadge/>
             {!diBeranda&&<span className="bop-chip-status">{cfg?.icon} {namaOperator} · {divisiText}</span>}
-            {isOperatorDivisi&&gateShiftSet&&<span className="bop-chip-status">🕐 {perluPilihShift?"Pilih shift":`Shift ${gateShift}`}{ketHariKerja}</span>}
+            {isOperatorDivisi&&gateShiftSet&&(
+              <button type="button" className="bop-chip-shift" onClick={()=>setGantiShiftBuka(true)} aria-haspopup="dialog"
+                aria-label={shiftAktif?`Shift ${shiftAktif} - ketuk untuk mengganti shift`:"Pilih shift hari ini"}>
+                <span className="bop-chip-shift-teks">🕐 {shiftAktif?`Shift ${shiftAktif}`:"Pilih shift"}{ketHariKerja}</span>
+                <span className="bop-chip-shift-ganti" aria-hidden="true">Ganti ▾</span>
+              </button>
+            )}
             <div style={{flex:1}}/>
             {isOperatorDivisi&&(
               <button onClick={toggleViewMode} className="bop-status-btn" title={viewMode==="desktop"?"Ganti ke tampilan Mobile":"Ganti ke tampilan Desktop"}>
@@ -521,6 +535,7 @@ export default function App(){
         )}
         <div style={{flex:1,overflowY:"auto"}}>
           {perluPilihShift&&!(isOperatorDivisi&&!gateShiftSet)&&<BannerPilihShift wsKey={wsKey} onDipilih={(s)=>{setGateShift(s);setGateShiftSet(true);}}/>}
+          {gantiShiftBuka&&isOperatorDivisi&&gateShiftSet&&<GantiShiftSheet user={user} wsKey={wsKey} shiftKini={shiftAktif??gateShift} wajibPilih={!shiftAktif} onTutup={()=>setGantiShiftBuka(false)}/>}
           {user.divisi==="gudang"?<GudangHome user={user} onLogout={doLogout}/>
             :activeBottomTab==="proses"?<ProsesAktifView user={user} tahapPasangKomponen={komponenPasangTugas?.tahap||null}/>
             :activeBottomTab==="jadwal"?<JadwalPengirimanView/>

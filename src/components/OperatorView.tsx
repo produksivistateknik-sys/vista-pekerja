@@ -8,7 +8,7 @@ import { withRetry, alertGagalSimpan, klasifikasiErrorSimpan, ringkasAlasanGagal
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 import { hariKerjaWib } from "../lib/tanggalWib";
-import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, simpanSesiShift, tahanTimerBaru, EVENT_SESI_SHIFT } from "../lib/timerShift";
+import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, tahanTimerBaru, EVENT_SESI_SHIFT, tetapkanShift } from "../lib/timerShift";
 import { WARNA } from "../lib/warnaTema";
 import { catatPersenTimerBusbar } from "../lib/persenTimerBusbar";
 import { saringTimerKartu, timerMilikKartu } from "../lib/timerKartu";
@@ -196,7 +196,11 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   useEffect(()=>{tanggalSesiRef.current=tanggalSesi;},[tanggalSesi]);
   // Konfirmasi setup shift: simpanSesiShift juga mengabari App (chip/banner). Ganti hari kerja saat terbuka TIDAK lagi
   // mengganti layar ini dgn gerbang (keputusan user 12 Nov): App menampilkan BannerPilihShift, startTimer ditahan.
-  const mulaiSesiShift=()=>{setTanggalSesi(tanggalSesiKerja());setShiftSet(true);simpanSesiShift(wsKey,shift);};
+  // (1 Des 2026) lewat tetapkanShift (lib/timerShift, satu jalur dgn chip Beranda & layar setup App): pergantian shift
+  // di hari kerja yang sama dicatat ke activity_log "GANTI SHIFT" (dibandingkan dgn shift TERKONFIRMASI, bukan isi
+  // localStorage yang ikut ditulis layar setup ini selama pilihan masih di-toggle).
+  const bukaGantiShift=()=>setShiftSet(false);
+  const mulaiSesiShift=()=>{setTanggalSesi(tanggalSesiKerja());setShiftSet(true);tetapkanShift(supabase,{wsKey,shift:String(shift),jalur:"Tugas Saya",user});};
   useEffect(()=>{
     // Simpan tanggal SESI (hari kerja saat shift dipilih), BUKAN viewDate - viewDate bisa
     // berubah bebas kalau operator navigasi lihat hari lain (tombol prev/next), dan itu gak
@@ -2336,7 +2340,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
               <div style={{fontSize:11,color:"#64748b"}}>{fmtDate(viewDate)}</div>
             </div>
           </div>
-          <button onClick={()=>setShiftSet(false)}
+          <button onClick={bukaGantiShift}
             style={{fontSize:11,color:WARNA.redup,background:"none",border:"1px solid #e2e8f0",borderRadius:6,padding:"4px 10px",cursor:"pointer"}}>
             Ganti Shift
           </button>
@@ -2400,7 +2404,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             <span style={{fontSize:11,fontWeight:600,color:"#475569",padding:"0 4px"}}>{fmtShort(viewDate)}</span>
             <button onClick={()=>setViewDate(addDays(viewDate,1))} style={{width:26,height:26,borderRadius:6,border:"none",background:"#f8fafc",cursor:"pointer",fontSize:14,color:"#475569"}}>›</button>
           </div>
-          <button onClick={()=>setShiftSet(false)}
+          <button onClick={bukaGantiShift}
             style={{fontSize:11,color:WARNA.redup,background:"none",border:"1px solid #e2e8f0",borderRadius:6,padding:"5px 10px",cursor:"pointer"}}>
             Ganti Shift
           </button>
