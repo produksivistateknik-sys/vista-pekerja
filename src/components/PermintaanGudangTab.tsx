@@ -61,7 +61,8 @@ const fmtDateTime=(d:string)=>d?new Date(d).toLocaleString("id-ID",{day:"numeric
 // ganti = merk lain yg dikeluarkan + alasan (null = tidak diganti). KETUJUH kunci selalu dikirim (null eksplisit) - kunci undefined
 // dibuang JSON & PostgREST mencari fungsi lain (PGRST202).
 export type GantiMerk={merk:string|null;masterId:number|null;alasan:string};
-const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,targetDivisi?:string,ganti?:GantiMerk|null):Promise<boolean>=>{
+// Return: true = tersimpan; false = gagal (pesan sudah tampil); "validasi" = ditolak aturan (22023, mis. merk/alasan) - modal tetap terbuka.
+const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,targetDivisi?:string,ganti?:GantiMerk|null):Promise<boolean|"validasi">=>{
   const qtyLama=Number(item.qty);
   const lunasPenuh=qtyDipenuhi>=qtyLama;
   // SENGAJA tanpa withRetry: kalau jawaban server hilang padahal sudah diproses, ulang otomatis akan ditolak
@@ -75,7 +76,7 @@ const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,t
     alertGagalSimpan(error,`Proses permintaan ${item.nama_komponen} (item ${item.id})`,{aksi:"memproses permintaan",
       catatanServer:"Baca pesan di atas. Daftar dimuat ulang - periksa status & angka qty-nya, lalu konfirmasi lagi bila masih perlu.",
       catatanKoneksi:"Status belum pasti (jawaban server tidak sampai) - daftar dimuat ulang. Kalau item masih di daftar, konfirmasi lagi; kalau sudah pindah, berarti sudah tersimpan."});
-    return false;
+    return error?.code==="22023"?"validasi":false;
   }
   const sisaQty=Number(hasil?.sisa??Math.max(0,qtyLama-qtyDipenuhi));
   // Fitur tambahan, GAGAL DI SINI TIDAK BOLEH gagalin update status yang udah beres di atas.
@@ -108,6 +109,7 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
   const diminta=merkTampil(item.merk);
   const[opsi,setOpsi]=useState<{id:number;merk:string}[]>([]);
   const[galatOpsi,setGalatOpsi]=useState("");
+  const[memuatOpsi,setMemuatOpsi]=useState(true);
   const[pilih,setPilih]=useState("asal");          // "asal" | "m:<id>" | "ketik"
   const[ketik,setKetik]=useState("");
   const[alasanJenis,setAlasanJenis]=useState("");  // "" | "0" | "1" | "lain"
@@ -116,17 +118,18 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
     let batal=false;
     (async()=>{
       const nama=String(item.nama_komponen||"").trim();
-      if(!nama)return;
+      if(!nama){setMemuatOpsi(false);return;}
       let kategori:string|null=null;
       if(item.komponen_master_id){
         const{data,error}=await supabase.from("komponen_master").select("kategori").eq("id",item.komponen_master_id).range(0,0);
-        if(error){console.error("[Gudang] muat master asal gagal:",error);if(!batal)setGalatOpsi("Daftar merk lain gagal dimuat - pakai \"Merk lain (ketik)\".");return;}
+        if(error){console.error("[Gudang] muat master asal gagal:",error);if(!batal){setGalatOpsi("Daftar merk lain gagal dimuat - pakai \"Merk lain (ketik)\".");setMemuatOpsi(false);}return;}
         kategori=(data as {kategori:string|null}[]|null)?.[0]?.kategori??null;
       }
       let q=supabase.from("komponen_master").select("id,nama,merk,kategori").ilike("nama",escLike(nama)).order("id").range(0,199);
-      if(kategori)q=q.eq("kategori",kategori);
+      if(item.komponen_master_id)q=kategori==null?q.is("kategori",null):q.eq("kategori",kategori); // = server (is distinct from)
       const{data,error}=await q;
       if(batal)return;
+      setMemuatOpsi(false);
       if(error){console.error("[Gudang] muat merk lain gagal:",error);setGalatOpsi("Daftar merk lain gagal dimuat - pakai \"Merk lain (ketik)\".");return;}
       const lihat=new Set<string>();
       setOpsi(((data as BarisMaster[]|null)||[]).filter(m=>String(m.nama||"").trim().toLowerCase()===nama.toLowerCase()&&m.id!==item.komponen_master_id&&merkTampil(m.merk)&&!merkSama(m.merk,diminta))
@@ -144,7 +147,8 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
   const cepat=alasanCepatMerk(diminta);
   const alasan=alasanJenis==="lain"?alasanLain.trim():alasanJenis!==""?cepat[Number(alasanJenis)]:"";
   const alasanSah=alasan.length>=MIN_ALASAN_MERK&&alasan.length<=MAKS_ALASAN_MERK;
-  const ketikSah=pilihAktif!=="ketik"||(merkKetik!==""&&merkKetik.length<=MAKS_MERK);
+  const ketikSama=pilihAktif==="ketik"&&merkKetik!==""&&merkSama(merkKetik,diminta);
+  const ketikSah=pilihAktif!=="ketik"||(merkTampil(merkKetik)!==null&&merkKetik.length<=MAKS_MERK);
   const bisaKonfirmasi=valid&&ketikSah&&(!ganti||alasanSah);
   const konfirmasi=()=>{
     if(!bisaKonfirmasi)return;
@@ -155,19 +159,19 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
     color:aktif?WARNA.aksenTeks:"#334155",fontSize:12.5,fontWeight:700,cursor:"pointer",fontFamily:"inherit",textAlign:"left" as const});
   return(
     <div onClick={onCancel} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
-      <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:380,maxHeight:"calc(100vh - 32px)",overflowY:"auto",boxSizing:"border-box" as const,colorScheme:"light"}}>
+      <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:380,maxHeight:"min(calc(100vh - 32px), calc(100dvh - 32px))",overflowY:"auto",boxSizing:"border-box" as const,colorScheme:"light"}}>
         <div style={{fontWeight:800,fontSize:15,color:"#1e293b",marginBottom:4}}>Konfirmasi Qty Dikeluarkan</div>
         <div style={{fontSize:12,color:"#64748b",marginBottom:12}}>{item.nama_komponen} · diminta {item.qty}{item.satuan?` ${item.satuan}`:""}<BarisMerk it={item}/></div>
         <div style={lbl}>Qty yang benar-benar dikeluarkan</div>
         <input type="number" min="0" max={item.qty} autoFocus value={qtyInput} onChange={(e:any)=>setQtyInput(e.target.value)}
           style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,fontWeight:700,color:"#0f172a",background:"#fff",fontFamily:"inherit",marginBottom:6,boxSizing:"border-box" as const}}/>
         {qtyNum>=0&&qtyNum<item.qty&&(
-          <div style={{fontSize:11.5,color:"#d97706",marginBottom:8,fontWeight:600}}>
+          <div style={{fontSize:12,color:"#b45309",marginBottom:8,fontWeight:600}}>
             ⚠ {qtyNum===0?`Belum bisa dipenuhi - seluruh ${item.qty}${item.satuan?` ${item.satuan}`:""} akan jadi Hutang.`:`Sisa ${item.qty-qtyNum}${item.satuan?` ${item.satuan}`:""} akan jadi Hutang.`}
           </div>
         )}
         {!valid&&qtyInput!==""&&(
-          <div style={{fontSize:11.5,color:"#dc2626",marginBottom:8,fontWeight:600}}>Qty tidak boleh negatif dan tidak boleh melebihi {item.qty}.</div>
+          <div style={{fontSize:12,color:"#dc2626",marginBottom:8,fontWeight:600}}>Qty tidak boleh negatif dan tidak boleh melebihi {item.qty}.</div>
         )}
 
         <div style={{...lbl,marginTop:12}}>Merk yang dikeluarkan</div>
@@ -176,21 +180,26 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
         ):(
           <div role="radiogroup" aria-label="Merk yang dikeluarkan" style={{display:"flex",flexDirection:"column",gap:6}}>
             <button type="button" role="radio" aria-checked={pilihAktif==="asal"} onClick={()=>setPilih("asal")} style={pilihStyle(pilihAktif==="asal")}>
-              Sesuai permintaan: {diminta||TEKS_MERK_KOSONG}
+              {pilihAktif==="asal"?"✓ ":""}Sesuai permintaan: {diminta||TEKS_MERK_KOSONG}
             </button>
             {opsi.map(o=>(
               <button key={o.id} type="button" role="radio" aria-checked={pilihAktif==="m:"+o.id} onClick={()=>setPilih("m:"+o.id)} style={pilihStyle(pilihAktif==="m:"+o.id)}>
-                Ganti: {o.merk}
+                {pilihAktif==="m:"+o.id?"✓ ":""}Ganti: {o.merk}
               </button>
             ))}
             <button type="button" role="radio" aria-checked={pilihAktif==="ketik"} onClick={()=>setPilih("ketik")} style={pilihStyle(pilihAktif==="ketik")}>
-              Merk lain (ketik)...
+              {pilihAktif==="ketik"?"✓ ":""}Merk lain (ketik)...
             </button>
+            {memuatOpsi&&!galatOpsi&&<div aria-live="polite" style={{fontSize:12,color:"#5a6a89"}}>Memuat merk lain dari master...</div>}
+            {!memuatOpsi&&!galatOpsi&&opsi.length===0&&<div style={{fontSize:12,color:"#5a6a89"}}>Tidak ada merk lain untuk barang ini di master.</div>}
+            {ketikSama&&<div aria-live="polite" style={{fontSize:12,color:"#5a6a89"}}>Sama dengan merk yang diminta - tidak dicatat sebagai penggantian.</div>}
+            {pilihAktif==="ketik"&&merkKetik===""&&<div style={{fontSize:12,color:"#b91c1c"}}>Ketik merk yang dikeluarkan.</div>}
+            {pilihAktif==="ketik"&&merkKetik!==""&&merkTampil(merkKetik)===null&&<div style={{fontSize:12,color:"#b91c1c"}}>Merk tidak sah - ketik nama merk.</div>}
             {pilihAktif==="ketik"&&(
               <input value={ketik} onChange={(e)=>setKetik(e.target.value)} maxLength={MAKS_MERK} autoFocus placeholder="Ketik merk yang dikeluarkan" aria-label="Merk lain yang dikeluarkan"
                 style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,color:"#0f172a",background:"#fff",fontFamily:"inherit",boxSizing:"border-box" as const}}/>
             )}
-            {galatOpsi&&<div style={{fontSize:11.5,color:"#b45309"}}>{galatOpsi}</div>}
+            {galatOpsi&&<div role="alert" style={{fontSize:12,color:"#b45309"}}>{galatOpsi}</div>}
           </div>
         )}
         {ganti&&(
@@ -198,22 +207,22 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
             <div style={{fontSize:12,fontWeight:800,color:"#9a3412",marginBottom:6}}>Alasan penggantian merk (wajib)</div>
             <div role="radiogroup" aria-label="Alasan penggantian merk" style={{display:"flex",flexDirection:"column",gap:6}}>
               {cepat.map((t,i)=>(
-                <button key={i} type="button" role="radio" aria-checked={alasanJenis===String(i)} onClick={()=>setAlasanJenis(String(i))} style={pilihStyle(alasanJenis===String(i))}>{t}</button>
+                <button key={i} type="button" role="radio" aria-checked={alasanJenis===String(i)} onClick={()=>setAlasanJenis(String(i))} style={pilihStyle(alasanJenis===String(i))}>{alasanJenis===String(i)?"✓ ":""}{t}</button>
               ))}
-              <button type="button" role="radio" aria-checked={alasanJenis==="lain"} onClick={()=>setAlasanJenis("lain")} style={pilihStyle(alasanJenis==="lain")}>Lainnya...</button>
+              <button type="button" role="radio" aria-checked={alasanJenis==="lain"} onClick={()=>setAlasanJenis("lain")} style={pilihStyle(alasanJenis==="lain")}>{alasanJenis==="lain"?"✓ ":""}Lainnya...</button>
               {alasanJenis==="lain"&&(
                 <textarea value={alasanLain} onChange={(e)=>setAlasanLain(e.target.value)} maxLength={MAKS_ALASAN_MERK} rows={2} placeholder="Tulis alasannya" aria-label="Alasan lain"
                   style={{width:"100%",padding:"8px 10px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,color:"#0f172a",background:"#fff",fontFamily:"inherit",boxSizing:"border-box" as const,resize:"vertical" as const}}/>
               )}
             </div>
-            {!alasanSah&&<div style={{fontSize:11.5,color:"#b91c1c",marginTop:6}}>{alasanJenis==="lain"?`Tulis alasan minimal ${MIN_ALASAN_MERK} huruf.`:"Pilih alasan penggantian merk."}</div>}
+            {!alasanSah&&<div aria-live="polite" style={{fontSize:12,color:"#b91c1c",marginTop:6}}>{alasanJenis==="lain"?`Tulis alasan minimal ${MIN_ALASAN_MERK} huruf.`:"Pilih alasan penggantian merk."}</div>}
           </div>
         )}
 
-        <div style={{display:"flex",gap:8,marginTop:14}}>
-          <button onClick={onCancel} disabled={submitting} style={{flex:1,padding:"10px",minHeight:44,borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Batal</button>
+        <div style={{display:"flex",gap:8,marginTop:14,position:"sticky",bottom:-20,background:"#fff",padding:"10px 0 4px",marginBottom:-4}}>
+          <button onClick={onCancel} disabled={submitting} style={{flex:1,padding:"10px",minHeight:44,borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#5a6a89",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Batal</button>
           <button onClick={konfirmasi} disabled={!bisaKonfirmasi||submitting}
-            style={{flex:1,padding:"10px",minHeight:44,borderRadius:10,border:"none",background:!bisaKonfirmasi||submitting?"#94a3b8":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,cursor:!bisaKonfirmasi||submitting?"default":"pointer",fontFamily:"inherit"}}>
+            style={{flex:1,padding:"10px",minHeight:44,borderRadius:10,border:"none",background:!bisaKonfirmasi||submitting?"#94a3b8":"#15803d",color:"#fff",fontWeight:700,fontSize:13,cursor:!bisaKonfirmasi||submitting?"default":"pointer",fontFamily:"inherit"}}>
             {submitting?"Menyimpan...":ganti?"Konfirmasi (merk diganti)":"Konfirmasi"}
           </button>
         </div>
@@ -422,8 +431,10 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
     if(!qtyTarget)return;
     setSubmittingId(qtyTarget.id);
     const ctx=findItemContext(qtyTarget.id);
-    await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
-    setQtyTarget(null);setSubmittingId(null);
+    const hasil=await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
+    setSubmittingId(null);
+    if(hasil==="validasi")return; // ditolak aturan (mis. merk/alasan) - modal tetap terbuka, isian tidak hilang
+    setQtyTarget(null);
     fetchData();
   };
 
@@ -521,7 +532,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
       ))}
 
       {qtyTarget&&(
-        <QtyEditModal item={qtyTarget} submitting={submittingId===qtyTarget.id} onCancel={()=>setQtyTarget(null)} onConfirm={handleQtyConfirm}/>
+        <QtyEditModal key={qtyTarget.id} item={qtyTarget} submitting={submittingId===qtyTarget.id} onCancel={()=>setQtyTarget(null)} onConfirm={handleQtyConfirm}/>
       )}
 
       {rejectTarget&&(
@@ -595,8 +606,10 @@ function HutangList({adminName}:{adminName:string}){
     if(!qtyTarget)return;
     setSubmittingId(qtyTarget.id);
     const ctx=findItemContext(qtyTarget.id);
-    await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
-    setQtyTarget(null);setSubmittingId(null);
+    const hasil=await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
+    setSubmittingId(null);
+    if(hasil==="validasi")return; // ditolak aturan (mis. merk/alasan) - modal tetap terbuka, isian tidak hilang
+    setQtyTarget(null);
     fetchData();
   };
 
@@ -679,7 +692,7 @@ function HutangList({adminName}:{adminName:string}){
       ))}
 
       {qtyTarget&&(
-        <QtyEditModal item={qtyTarget} submitting={submittingId===qtyTarget.id} onCancel={()=>setQtyTarget(null)} onConfirm={handleQtyConfirm}/>
+        <QtyEditModal key={qtyTarget.id} item={qtyTarget} submitting={submittingId===qtyTarget.id} onCancel={()=>setQtyTarget(null)} onConfirm={handleQtyConfirm}/>
       )}
 
       {rejectTarget&&(
