@@ -7,6 +7,7 @@ import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
 import { getLocalDateStr, rentangHariLokal, rentangBulanLokal, tanggalLokalDari } from "../lib/dateHelpers";
 import { muatKoreksiDisetujui, rantaiKoreksi, koreksiOlehAdmin, type KoreksiPermintaan } from "../lib/koreksiPermintaan";
 import { BarisMerk } from "./MerkPermintaanTampil";
+import { merkTampil, merkSama, alasanCepatMerk, MIN_ALASAN_MERK, MAKS_MERK, MAKS_ALASAN_MERK, TEKS_MERK_KOSONG } from "../lib/merkPermintaan";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB PERMINTAAN (dalam GudangHome) - sisi Gudang buat proses masuk BBMB & BBMU.
@@ -56,7 +57,11 @@ const fmtDateTime=(d:string)=>d?new Date(d).toLocaleString("id-ID",{day:"numeric
 // (barang hilang dari permintaan), tombol tertekan 2x / 2 petugas bisa membuat hutang dobel. Sekarang item dikunci &
 // wajib masih 'pending'; perilaku penuh/sebagian/0 SAMA PERSIS dgn dulu (lihat komentar di migration). Return false =
 // gagal (pesan sudah ditampilkan), pemanggil memuat ulang daftar.
-const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,targetDivisi?:string):Promise<boolean>=>{
+// (3 Des 2026) merk dikeluarkan Gudang: RPC 7 argumen (migration vista-teknik 20261203010000) - qty/hutang SAMA dgn versi 4 argumen;
+// ganti = merk lain yg dikeluarkan + alasan (null = tidak diganti). KETUJUH kunci selalu dikirim (null eksplisit) - kunci undefined
+// dibuang JSON & PostgREST mencari fungsi lain (PGRST202).
+export type GantiMerk={merk:string|null;masterId:number|null;alasan:string};
+const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,targetDivisi?:string,ganti?:GantiMerk|null):Promise<boolean>=>{
   const qtyLama=Number(item.qty);
   const lunasPenuh=qtyDipenuhi>=qtyLama;
   // SENGAJA tanpa withRetry: kalau jawaban server hilang padahal sudah diproses, ulang otomatis akan ditolak
@@ -64,7 +69,8 @@ const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,t
   // (26 Nov 2026) p_qty_dilihat = qty yang TAMPIL di modal (item = salinan saat modal dibuka). Admin bisa mengoreksi qty item
   // yang disetujui & belum disiapkan; server menolak (P0001) bila qty sudah berubah - dulu Konfirmasi angka lama setelah qty
   // dinaikkan diam-diam jadi pemenuhan sebagian + hutang palsu. RPC 4 argumen: migration vista-teknik 20261126020000.
-  const{data:hasil,error}=await supabase.rpc("proses_pemenuhan_permintaan" as any,{p_item_id:item.id,p_qty_dipenuhi:qtyDipenuhi,p_oleh:adminName,p_qty_dilihat:qtyLama} as any) as any;
+  const{data:hasil,error}=await supabase.rpc("proses_pemenuhan_permintaan" as any,{p_item_id:item.id,p_qty_dipenuhi:qtyDipenuhi,p_oleh:adminName,p_qty_dilihat:qtyLama,
+    p_merk_dikeluarkan:ganti?ganti.merk:null,p_master_dikeluarkan:ganti?ganti.masterId:null,p_alasan_merk:ganti?ganti.alasan:null} as any) as any;
   if(error){
     alertGagalSimpan(error,`Proses permintaan ${item.nama_komponen} (item ${item.id})`,{aksi:"memproses permintaan",
       catatanServer:"Baca pesan di atas. Daftar dimuat ulang - periksa status & angka qty-nya, lalu konfirmasi lagi bila masih perlu.",
@@ -90,18 +96,71 @@ const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,t
 // turunkan angkanya kalau stok gak cukup. Validasi: 0 <= qty <= qty saat ini di row - qty=0
 // (7 Sep 2026, sebelumnya minimal 1) dipakai kalau gudang BENAR-BENAR gak ada stok sama sekali
 // saat ini, seluruh jumlah otomatis jadi Hutang (lihat prosesSubmitDenganQty di atas).
-function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(qty:number)=>void;onCancel:()=>void;submitting:boolean}){
+// (3 Des 2026) MERK YANG DIKELUARKAN: bawaan = merk diminta; pilihan = merk lain dari barang bernama sama & kategori sama di master
+// + "Merk lain (ketik)". Bila diganti, alasan WAJIB (alasan cepat / Lainnya + teks). Qty 0 = tidak ada yang dikeluarkan -> merk tidak
+// bisa diganti. Server memeriksa ulang semua aturan (RPC 7 argumen).
+type BarisMaster={id:number;nama:string|null;merk:string|null;kategori:string|null};
+const escLike=(t:string)=>t.replace(/[\\%_]/g,(c)=>"\\"+c);
+function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(qty:number,ganti:GantiMerk|null)=>void;onCancel:()=>void;submitting:boolean}){
   const[qtyInput,setQtyInput]=useState(String(item.qty));
   const qtyNum=Number(qtyInput)||0;
   const valid=qtyNum>=0&&qtyNum<=item.qty;
+  const diminta=merkTampil(item.merk);
+  const[opsi,setOpsi]=useState<{id:number;merk:string}[]>([]);
+  const[galatOpsi,setGalatOpsi]=useState("");
+  const[pilih,setPilih]=useState("asal");          // "asal" | "m:<id>" | "ketik"
+  const[ketik,setKetik]=useState("");
+  const[alasanJenis,setAlasanJenis]=useState("");  // "" | "0" | "1" | "lain"
+  const[alasanLain,setAlasanLain]=useState("");
+  useEffect(()=>{ // merk lain: nama sama (abaikan besar/kecil & spasi) + kategori sama dgn master asal
+    let batal=false;
+    (async()=>{
+      const nama=String(item.nama_komponen||"").trim();
+      if(!nama)return;
+      let kategori:string|null=null;
+      if(item.komponen_master_id){
+        const{data,error}=await supabase.from("komponen_master").select("kategori").eq("id",item.komponen_master_id).range(0,0);
+        if(error){console.error("[Gudang] muat master asal gagal:",error);if(!batal)setGalatOpsi("Daftar merk lain gagal dimuat - pakai \"Merk lain (ketik)\".");return;}
+        kategori=(data as {kategori:string|null}[]|null)?.[0]?.kategori??null;
+      }
+      let q=supabase.from("komponen_master").select("id,nama,merk,kategori").ilike("nama",escLike(nama)).order("id").range(0,199);
+      if(kategori)q=q.eq("kategori",kategori);
+      const{data,error}=await q;
+      if(batal)return;
+      if(error){console.error("[Gudang] muat merk lain gagal:",error);setGalatOpsi("Daftar merk lain gagal dimuat - pakai \"Merk lain (ketik)\".");return;}
+      const lihat=new Set<string>();
+      setOpsi(((data as BarisMaster[]|null)||[]).filter(m=>String(m.nama||"").trim().toLowerCase()===nama.toLowerCase()&&m.id!==item.komponen_master_id&&merkTampil(m.merk)&&!merkSama(m.merk,diminta))
+        .filter(m=>{const k=String(merkTampil(m.merk)).toLowerCase();if(lihat.has(k))return false;lihat.add(k);return true;})
+        .map(m=>({id:Number(m.id),merk:String(merkTampil(m.merk))})));
+    })();
+    return()=>{batal=true;};
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[item.id]);
+  const adaKeluar=qtyNum>0;
+  const pilihAktif=adaKeluar?pilih:"asal";
+  const masterPilih=pilihAktif.startsWith("m:")?opsi.find(o=>"m:"+o.id===pilihAktif)||null:null;
+  const merkKetik=ketik.trim();
+  const ganti=pilihAktif!=="asal"&&(masterPilih!=null||(pilihAktif==="ketik"&&merkKetik!==""&&!merkSama(merkKetik,diminta)));
+  const cepat=alasanCepatMerk(diminta);
+  const alasan=alasanJenis==="lain"?alasanLain.trim():alasanJenis!==""?cepat[Number(alasanJenis)]:"";
+  const alasanSah=alasan.length>=MIN_ALASAN_MERK&&alasan.length<=MAKS_ALASAN_MERK;
+  const ketikSah=pilihAktif!=="ketik"||(merkKetik!==""&&merkKetik.length<=MAKS_MERK);
+  const bisaKonfirmasi=valid&&ketikSah&&(!ganti||alasanSah);
+  const konfirmasi=()=>{
+    if(!bisaKonfirmasi)return;
+    onConfirm(qtyNum,ganti?{merk:masterPilih?masterPilih.merk:merkKetik,masterId:masterPilih?masterPilih.id:null,alasan}:null);
+  };
+  const lbl={marginBottom:6,fontSize:11,fontWeight:700,color:"#64748b",textTransform:"uppercase" as const,letterSpacing:.4};
+  const pilihStyle=(aktif:boolean)=>({padding:"8px 10px",minHeight:40,borderRadius:9,border:`1.5px solid ${aktif?WARNA.aksen:"#cbd5e1"}`,background:aktif?"#eff6ff":"#fff",
+    color:aktif?WARNA.aksenTeks:"#334155",fontSize:12.5,fontWeight:700,cursor:"pointer",fontFamily:"inherit",textAlign:"left" as const});
   return(
-    <div onClick={onCancel} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
-      <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:340}}>
+    <div onClick={onCancel} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:380,maxHeight:"calc(100vh - 32px)",overflowY:"auto",boxSizing:"border-box" as const,colorScheme:"light"}}>
         <div style={{fontWeight:800,fontSize:15,color:"#1e293b",marginBottom:4}}>Konfirmasi Qty Dikeluarkan</div>
         <div style={{fontSize:12,color:"#64748b",marginBottom:12}}>{item.nama_komponen} · diminta {item.qty}{item.satuan?` ${item.satuan}`:""}<BarisMerk it={item}/></div>
-        <div style={{marginBottom:6,fontSize:11,fontWeight:700,color:"#64748b",textTransform:"uppercase" as const,letterSpacing:.4}}>Qty yang benar-benar dikeluarkan</div>
+        <div style={lbl}>Qty yang benar-benar dikeluarkan</div>
         <input type="number" min="0" max={item.qty} autoFocus value={qtyInput} onChange={(e:any)=>setQtyInput(e.target.value)}
-          style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,fontWeight:700,color:"#0f172a",fontFamily:"inherit",marginBottom:6,boxSizing:"border-box" as const}}/>
+          style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,fontWeight:700,color:"#0f172a",background:"#fff",fontFamily:"inherit",marginBottom:6,boxSizing:"border-box" as const}}/>
         {qtyNum>=0&&qtyNum<item.qty&&(
           <div style={{fontSize:11.5,color:"#d97706",marginBottom:8,fontWeight:600}}>
             ⚠ {qtyNum===0?`Belum bisa dipenuhi - seluruh ${item.qty}${item.satuan?` ${item.satuan}`:""} akan jadi Hutang.`:`Sisa ${item.qty-qtyNum}${item.satuan?` ${item.satuan}`:""} akan jadi Hutang.`}
@@ -110,11 +169,52 @@ function QtyEditModal({item,onConfirm,onCancel,submitting}:{item:any;onConfirm:(
         {!valid&&qtyInput!==""&&(
           <div style={{fontSize:11.5,color:"#dc2626",marginBottom:8,fontWeight:600}}>Qty tidak boleh negatif dan tidak boleh melebihi {item.qty}.</div>
         )}
-        <div style={{display:"flex",gap:8,marginTop:10}}>
-          <button onClick={onCancel} disabled={submitting} style={{flex:1,padding:"10px",borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Batal</button>
-          <button onClick={()=>onConfirm(qtyNum)} disabled={!valid||submitting}
-            style={{flex:1,padding:"10px",borderRadius:10,border:"none",background:!valid||submitting?"#94a3b8":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,cursor:!valid||submitting?"default":"pointer",fontFamily:"inherit"}}>
-            {submitting?"Menyimpan...":"Konfirmasi"}
+
+        <div style={{...lbl,marginTop:12}}>Merk yang dikeluarkan</div>
+        {!adaKeluar?(
+          <div style={{fontSize:12,color:"#64748b",marginBottom:6}}>Tidak ada barang yang dikeluarkan - merk tetap seperti diminta ({diminta||TEKS_MERK_KOSONG}).</div>
+        ):(
+          <div role="radiogroup" aria-label="Merk yang dikeluarkan" style={{display:"flex",flexDirection:"column",gap:6}}>
+            <button type="button" role="radio" aria-checked={pilihAktif==="asal"} onClick={()=>setPilih("asal")} style={pilihStyle(pilihAktif==="asal")}>
+              Sesuai permintaan: {diminta||TEKS_MERK_KOSONG}
+            </button>
+            {opsi.map(o=>(
+              <button key={o.id} type="button" role="radio" aria-checked={pilihAktif==="m:"+o.id} onClick={()=>setPilih("m:"+o.id)} style={pilihStyle(pilihAktif==="m:"+o.id)}>
+                Ganti: {o.merk}
+              </button>
+            ))}
+            <button type="button" role="radio" aria-checked={pilihAktif==="ketik"} onClick={()=>setPilih("ketik")} style={pilihStyle(pilihAktif==="ketik")}>
+              Merk lain (ketik)...
+            </button>
+            {pilihAktif==="ketik"&&(
+              <input value={ketik} onChange={(e)=>setKetik(e.target.value)} maxLength={MAKS_MERK} autoFocus placeholder="Ketik merk yang dikeluarkan" aria-label="Merk lain yang dikeluarkan"
+                style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,color:"#0f172a",background:"#fff",fontFamily:"inherit",boxSizing:"border-box" as const}}/>
+            )}
+            {galatOpsi&&<div style={{fontSize:11.5,color:"#b45309"}}>{galatOpsi}</div>}
+          </div>
+        )}
+        {ganti&&(
+          <div style={{marginTop:10,padding:10,borderRadius:10,background:"#fff7ed",border:"1px solid #fed7aa"}}>
+            <div style={{fontSize:12,fontWeight:800,color:"#9a3412",marginBottom:6}}>Alasan penggantian merk (wajib)</div>
+            <div role="radiogroup" aria-label="Alasan penggantian merk" style={{display:"flex",flexDirection:"column",gap:6}}>
+              {cepat.map((t,i)=>(
+                <button key={i} type="button" role="radio" aria-checked={alasanJenis===String(i)} onClick={()=>setAlasanJenis(String(i))} style={pilihStyle(alasanJenis===String(i))}>{t}</button>
+              ))}
+              <button type="button" role="radio" aria-checked={alasanJenis==="lain"} onClick={()=>setAlasanJenis("lain")} style={pilihStyle(alasanJenis==="lain")}>Lainnya...</button>
+              {alasanJenis==="lain"&&(
+                <textarea value={alasanLain} onChange={(e)=>setAlasanLain(e.target.value)} maxLength={MAKS_ALASAN_MERK} rows={2} placeholder="Tulis alasannya" aria-label="Alasan lain"
+                  style={{width:"100%",padding:"8px 10px",borderRadius:10,border:"1.5px solid #cbd5e1",fontSize:16,color:"#0f172a",background:"#fff",fontFamily:"inherit",boxSizing:"border-box" as const,resize:"vertical" as const}}/>
+              )}
+            </div>
+            {!alasanSah&&<div style={{fontSize:11.5,color:"#b91c1c",marginTop:6}}>{alasanJenis==="lain"?`Tulis alasan minimal ${MIN_ALASAN_MERK} huruf.`:"Pilih alasan penggantian merk."}</div>}
+          </div>
+        )}
+
+        <div style={{display:"flex",gap:8,marginTop:14}}>
+          <button onClick={onCancel} disabled={submitting} style={{flex:1,padding:"10px",minHeight:44,borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Batal</button>
+          <button onClick={konfirmasi} disabled={!bisaKonfirmasi||submitting}
+            style={{flex:1,padding:"10px",minHeight:44,borderRadius:10,border:"none",background:!bisaKonfirmasi||submitting?"#94a3b8":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,cursor:!bisaKonfirmasi||submitting?"default":"pointer",fontFamily:"inherit"}}>
+            {submitting?"Menyimpan...":ganti?"Konfirmasi (merk diganti)":"Konfirmasi"}
           </button>
         </div>
       </div>
@@ -318,11 +418,11 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
 
   // Submit sekarang WAJIB lewat QtyEditModal (5 Sep 2026, fitur Hutang) - reject TETAP langsung
   // (gak ada opsi qty parsial buat reject, tolak ya tolak semua sisa qty item itu).
-  const handleQtyConfirm=async(qty:number)=>{
+  const handleQtyConfirm=async(qty:number,ganti:GantiMerk|null)=>{
     if(!qtyTarget)return;
     setSubmittingId(qtyTarget.id);
     const ctx=findItemContext(qtyTarget.id);
-    await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi);
+    await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
     setQtyTarget(null);setSubmittingId(null);
     fetchData();
   };
@@ -491,11 +591,11 @@ function HutangList({adminName}:{adminName:string}){
     return null;
   };
 
-  const handleQtyConfirm=async(qty:number)=>{
+  const handleQtyConfirm=async(qty:number,ganti:GantiMerk|null)=>{
     if(!qtyTarget)return;
     setSubmittingId(qtyTarget.id);
     const ctx=findItemContext(qtyTarget.id);
-    await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi);
+    await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
     setQtyTarget(null);setSubmittingId(null);
     fetchData();
   };
