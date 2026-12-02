@@ -608,7 +608,9 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // load semua pekerja untuk kolom OPERATOR
     // BUG FIX (23 Sep 2026) - sama kelas bug dgn Login.tsx (dulu gak filter deleted_at) - pekerja
     // yang udah di-soft-delete masih bisa ke-assign ke tugas baru lewat picker OPERATOR ini.
-    supabase.from("pekerja").select("id,nama,divisi").is("deleted_at",null).then(({data})=>setPekerjaList(data??[]));
+    bacaSemuaHalaman((dari,sampai)=>supabase.from("pekerja").select("id,nama,divisi").is("deleted_at",null).order("id").range(dari,sampai))
+      .then(data=>setPekerjaList(data))
+      .catch(error=>{console.error("[OperatorView] gagal muat daftar pekerja (daftar lama dipertahankan):",error);laporError("supabase_error",error,{aksi:"muat daftar pekerja"});});
     refreshTimerData();
 
     const renharChannel=supabase.channel("realtime-renhar-pekerja")
@@ -689,10 +691,15 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // ambil panels
     const panelIds=[...new Set(tasks.map((t:any)=>t.panel_id||t.panelId).filter(Boolean))];
     if(panelIds.length>0){
-      const {data:panels}=await supabase.from("panels").select("*").in("id",panelIds as any);
-      const map:Record<number,any>={};
-      (panels??[]).forEach((p:any)=>{map[p.id]=p;});
-      setPanelsMap(map);panelTerakhirDimuatRef.current=Date.now();kanalPanelPutusRef.current=false; // muat penuh juga dihitung (Tahap 3 jarak min)
+      const {data:panels,error:panelErr}=await supabase.from("panels").select("*").in("id",panelIds as any);
+      if(panelErr){ // (2 Des 2026) dulu diam -> progres tampil kosong; sekarang data panel lama dipertahankan + pesan
+        console.error("[loadData] gagal muat panel:",panelErr);laporError("supabase_error",panelErr,{aksi:"muat panel tugas"});
+        alert("Gagal memuat data panel - progres mungkin belum terbaru. Periksa sinyal lalu tarik untuk muat ulang.\n("+(panelErr.message||panelErr)+")");
+      } else {
+        const map:Record<number,any>={};
+        (panels??[]).forEach((p:any)=>{map[p.id]=p;});
+        setPanelsMap(map);panelTerakhirDimuatRef.current=Date.now();kanalPanelPutusRef.current=false; // muat penuh juga dihitung (Tahap 3 jarak min)
+      }
     } else {
       setPanelsMap({});
     }
@@ -700,10 +707,13 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // ambil target tanggal WO untuk hitung urgensi/deadline
     const woIds=[...new Set(tasks.map((t:any)=>t.wo_id||t.woId).filter(Boolean))];
     if(woIds.length>0){
-      const{data:wos}=await supabase.from("work_orders").select("id,target").in("id",woIds as any);
+      const{data:wos,error:woErr}=await supabase.from("work_orders").select("id,target").in("id",woIds as any);
+      if(woErr){console.error("[loadData] gagal muat target WO (urgensi memakai data lama):",woErr);laporError("supabase_error",woErr,{aksi:"muat target WO tugas"});}
+      else{
       const targetMap:Record<number,string>={};
       (wos??[]).forEach((w:any)=>{targetMap[w.id]=w.target;});
       setWoTargetMap(targetMap);
+      }
     } else {
       setWoTargetMap({});
     }
@@ -770,7 +780,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // 100 nilai - fallback ke tanpa filter kalau kebetulan lebih (jarang terjadi, tugas 1
     // operator per hari biasanya jauh di bawah itu) drpd filter invalid/gagal subscribe.
     const filterClause=panelIds.length<=100?`id=in.(${panelIds.join(",")})`:undefined;
-    let dilepas=false;
+    let dilepas=false,pernahTersambung=false;
     const channel=supabase.channel('realtime-panels-pekerja')
       .on('postgres_changes',filterClause?{event:'UPDATE',schema:'public',table:'panels',filter:filterClause}:{event:'UPDATE',schema:'public',table:'panels'},
         (payload:any)=>{
@@ -779,8 +789,11 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
           setPanelsMap(prev=>({...prev,[updated.id]:updated}));
         }
       )
-      .subscribe((status:string)=>{ // (2 Des 2026) kanal putus -> muat ulang panel saat HP dibuka lagi tidak boleh dijeda
-        if(!dilepas&&status!=="SUBSCRIBED")kanalPanelPutusRef.current=true;
+      .subscribe((status:string)=>{ // (2 Des 2026) kanal putus -> muat ulang panel saat HP dibuka lagi tidak boleh dijeda;
+        if(dilepas)return;                // tersambung ULANG setelah putus -> muat ulang panel (event selama putus terlewat)
+        if(status!=="SUBSCRIBED"){kanalPanelPutusRef.current=true;return;}
+        if(pernahTersambung&&kanalPanelPutusRef.current)refreshPanelsSilent();
+        pernahTersambung=true;
       });
     return()=>{dilepas=true;supabase.removeChannel(channel);};
   },[renhar]);

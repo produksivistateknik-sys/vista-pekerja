@@ -143,7 +143,8 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   const[gudangLocked,setGudangLocked]=useState(false);
   useEffect(()=>{
     const fetchLock=async()=>{
-      const{data}=await supabase.from("gudang_lock_status").select("is_locked").eq("id",1).single();
+      const{data,error}=await supabase.from("gudang_lock_status").select("is_locked").eq("id",1).single();
+      if(error){console.error("[PermintaanView] gagal baca status kunci Gudang (status lama dipertahankan):",error);return;}
       setGudangLocked(data?.is_locked??false);
     };
     fetchLock();
@@ -155,7 +156,10 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
 
   useEffect(()=>{
     supabase.from("work_orders").select("id,wo,proyek").eq("is_archived",false).order("created_at",{ascending:false})
-      .then(({data})=>setWoList(data??[]));
+      .then(({data,error})=>{
+        if(error){console.error("[PermintaanView] gagal muat daftar WO:",error);alert("Gagal memuat daftar WO - periksa sinyal lalu buka ulang menu ini.\n"+(error.message||error));return;}
+        setWoList(data??[]);
+      });
   },[]);
 
   useEffect(()=>{
@@ -178,7 +182,10 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     setItems([emptyItem()]);
     if(selectedWoId){
       supabase.from("panels").select("id,no_pnl,nama,tipe,wo_id,checklist").eq("wo_id",selectedWoId).is("deleted_at",null)
-        .order("no_pnl",{ascending:true}).then(({data})=>setPanelList(data??[]));
+        .order("no_pnl",{ascending:true}).then(({data,error})=>{
+          if(error){console.error("[PermintaanView] gagal muat daftar panel:",error);alert("Gagal memuat daftar panel WO ini - periksa sinyal lalu pilih WO lagi.\n"+(error.message||error));return;}
+          setPanelList(data??[]);
+        });
     } else {
       setPanelList([]);
     }
@@ -194,6 +201,11 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // "Aktif" = masih pending (belum diproses Gudang), baru berubah status dan belum dilihat, ATAU
   // (BBMB) sudah disiapkan tapi belum dikonfirmasi diambil - dipakai buat ngurutin (yang butuh
   // perhatian naik ke atas) DAN nentuin mana yang ditandai "sudah dibaca" begitu list ini tampil.
+  // Urutan riwayat: kartu yang masih butuh perhatian di atas, lalu terbaru (dipakai saat muat & setelah konfirmasi di tempat).
+  const urutkanRiwayat=<T extends {items?:{status?:string;dilihat_operator?:boolean;sudah_diambil?:boolean}[];created_at?:string}>(rows:T[]):T[]=>{
+    const isAktif=(p:T)=>(p.items||[]).some(it=>it.status==="pending"||!it.dilihat_operator||(it.status==="submit"&&!it.sudah_diambil));
+    return [...rows].sort((a,b)=>{const diff=Number(isAktif(b))-Number(isAktif(a));return diff!==0?diff:(b.created_at||"").localeCompare(a.created_at||"");});
+  };
   // diam=true (muat ulang karena realtime): "Memuat..." TIDAK ditampilkan, daftar lama tetap tampil sampai data baru siap.
   const fetchRiwayat=async(diam=false)=>{
     if(jenisTab==="HUTANG")return; // Hutang punya fetch+state sendiri
@@ -226,13 +238,7 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
       // PENYATUAN PENUH (3 Sep 2026) - dulu gate jenisTab==="BBMB" di kondisi terakhir (BBMU
       // dikecualikan dari "masih aktif nunggu diambil"). Sekarang BBMU juga punya tahap
       // pengambilan fisik sama seperti BBMB, jadi kondisinya berlaku buat keduanya.
-      const isAktif=(p:any)=>(p.items||[]).some((it:any)=>
-        it.status==="pending"||!it.dilihat_operator||(it.status==="submit"&&!it.sudah_diambil));
-      merged.sort((a:any,b:any)=>{
-        const diff=Number(isAktif(b))-Number(isAktif(a));
-        return diff!==0?diff:(b.created_at||"").localeCompare(a.created_at||"");
-      });
-      setRiwayat(merged);
+      setRiwayat(urutkanRiwayat(merged));
       const unreadRows:BarisDibaca[]=(itemRows||[]).filter(it=>it.status!=="pending"&&!it.dilihat_operator&&!sudahDikirimDibacaRef.current.has(it.id));
       const unreadIds=unreadRows.map(it=>it.id);
       // (2 Des 2026) hanya baris yang MASIH belum dibaca di server (.eq dilihat_operator false) - tidak menulis ulang yang sudah
@@ -261,11 +267,12 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     // (2 Des 2026) semburan event digabung jadi satu muat ulang diam-diam; event dari tulisan HP ini sendiri diabaikan.
     const jeda=buatJedaGabung(()=>fetchRiwayat(true));
     muatDiamRef.current.riwayat=()=>fetchRiwayat(true);
+    let pernah=false;
     const saatEvent=(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();};
     const ch=supabase.channel(`realtime-permintaan-${jenisTab}-${divisi}`)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},saatEvent)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},saatEvent)
-      .subscribe();
+      .subscribe((status:string)=>{if(status==="SUBSCRIBED"){if(pernah)jeda.panggil();pernah=true;}}); // tersambung ULANG -> muat diam
     return()=>{jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[jenisTab,divisi,tanggal]);
@@ -339,9 +346,10 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     fetchHutang();
     const jeda=buatJedaGabung(()=>fetchHutang(true)); // (2 Des 2026) semburan digabung, muat ulang diam-diam
     muatDiamRef.current.hutang=()=>fetchHutang(true);
+    let pernah=false;
     const ch=supabase.channel(`realtime-permintaan-hutang-${divisi}`)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();})
-      .subscribe();
+      .subscribe((status:string)=>{if(status==="SUBSCRIBED"){if(pernah)jeda.panggil();pernah=true;}}); // tersambung ULANG -> muat diam
     return()=>{jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[divisi]);
@@ -396,7 +404,7 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
       muatDiamRef.current.riwayat();muatDiamRef.current.hutang();
       return;
     }
-    setRiwayat(prev=>prev.map(r=>(r.items||[]).some((it:{id:number})=>it.id===itemId)?{...r,items:r.items.map((it:{id:number})=>it.id===itemId?{...it,...patch}:it)}:r));
+    setRiwayat(prev=>urutkanRiwayat(prev.map(r=>(r.items||[]).some((it:{id:number})=>it.id===itemId)?{...r,items:r.items.map((it:{id:number})=>it.id===itemId?{...it,...patch}:it)}:r)));
     setHutangList(prev=>prev.map(it=>it.id===itemId?{...it,...patch}:it));
   };
 

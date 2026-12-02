@@ -371,7 +371,9 @@ export default function App(){
   useEffect(()=>{
     if(!user||user.divisi==="gudang")return;
     let cancelled=false;
+    let seqNotif=0; // (2 Des 2026) hanya hasil muat TERBARU yang dipakai (muat paksa 5 dtk bisa tumpang tindih)
     const fetchNotifCount=async()=>{
+      const seq=++seqNotif;
       // (18 Okt 2026, audit K5) error dicek - gagal baca = angka badge LAMA dipertahankan (bukan jadi 0
       // diam-diam), item lewat helper bersama: urut stabil + per potongan 200 id.
       const{data:perms,error:permErr}=await supabase.from("permintaan").select("id,dilihat_operator,jenis,created_at")
@@ -401,7 +403,7 @@ export default function App(){
       // dikonfirmasi di dalamnya (item-nya render di tab Hutang, bukan di card yang di-highlight).
       const needsAttention=items.filter((it:any)=>!it.is_hutang&&(!it.dilihat_operator||(it.status==="submit"&&!it.sudah_diambil)));
       const targetIds=[...new Set(needsAttention.map((it:any)=>it.permintaan_id))];
-      if(!cancelled){
+      if(!cancelled&&seq===seqNotif){
         setNotifCount(targetIds.length);
         setNotifTargets(targetIds.map(id=>({id,jenis:permMap[id]?.jenis,tanggal:tanggalLokalDari(permMap[id]?.created_at) /* (18 Okt 2026) sama dgn filter Riwayat (WIB) */})));
       }
@@ -410,10 +412,11 @@ export default function App(){
     // (2 Des 2026, "memuat terus") event permintaan seluruh pabrik digabung per semburan (lib/jedaGabung) - dulu tiap event
     // langsung 2 query di SETIAP HP. Isi lencana & daftar target navigasi tidak berubah.
     const jeda=buatJedaGabung(fetchNotifCount);
+    let pernah=false;
     const ch=supabase.channel("realtime-operator-notif-"+user.id)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},()=>jeda.panggil())
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},()=>jeda.panggil())
-      .subscribe();
+      .subscribe((status:string)=>{if(status==="SUBSCRIBED"){if(pernah)jeda.panggil();pernah=true;}}); // tersambung ULANG -> muat ulang
     return()=>{cancelled=true;jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.id,user?.divisi]);
