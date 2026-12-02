@@ -12,7 +12,7 @@ import { aktivitasPL, labelWaktuPL, entriAktifPL } from "../lib/proyekLuarPantau
 import { bacaSemuaDraf, kirimSemuaDraf, kunciEntri, hapusDraf, idDariKunci, EVENT_DRAF_CATATAN_PL } from "../lib/drafCatatanProyekLuar";
 import { kirimSemuaDrafKalimat, jumlahDrafKalimatMenunggu, bacaSemuaDrafKalimat, alihkanDrafCatatanLama, EVENT_DRAF_KALIMAT_PL } from "../lib/drafKalimatProyekLuar";
 import type { DrafCatatan } from "../lib/drafCatatanProyekLuar";
-import { kalimatEntriPL, type KalimatPL, type FotoKalimatPL } from "../lib/proyekLuarKalimat";
+import { kalimatEntriPL, istilahPL, type KalimatPL, type FotoKalimatPL } from "../lib/proyekLuarKalimat";
 import { KalimatProyekLuarEntri, EVENT_SIMPAN_KALIMAT_PL, MAKS_FOTO_PER_KALIMAT } from "./KalimatProyekLuarEntri";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -137,8 +137,8 @@ export function ProyekLuarView({user}:{user:any}){
       const hk2=await kirimSemuaDrafKalimat(user.id);
       if(h.terkirim.length||hk2.terkirim.length)fetchLaporan();
       const ditolak=[...h.ditolak,...hk2.ditolak];
-      if(ditolak.length)alert(`${ditolak.length} catatan/kalimat tidak bisa disimpan (tulisan kalimat tetap di HP - buka proyeknya):\n${ditolak.map(d=>"• "+(d.error?.message||d.error)).join("\n")}`);
-      if(hk2.bentrok.length)alert(`${hk2.bentrok.length} kalimat baru saja diubah/dihapus orang lain - buka proyeknya untuk memilih versi.`);
+      if(ditolak.length)alert(`${ditolak.length} catatan/pekerjaan tidak bisa disimpan (tulisan pekerjaan tetap di HP - buka proyeknya):\n${ditolak.map(d=>"• "+istilahPL(d.error?.message||String(d.error))).join("\n")}`);
+      if(hk2.bentrok.length)alert(`${hk2.bentrok.length} pekerjaan baru saja diubah/dihapus orang lain - buka proyeknya untuk memilih versi.`);
       }catch(err){console.error("[Proyek Luar] gagal mengirim draf:",err);}
       finally{setMengirimDraf(false);berjalan=false;}
       if(ulang){ulang=false;kirim();}
@@ -220,7 +220,7 @@ export function ProyekLuarView({user}:{user:any}){
     if(items.length===0)return;
     if(mengunggah!=null){alert("Tunggu unggahan foto sebelumnya selesai, lalu pilih fotonya lagi.");items.forEach(s=>URL.revokeObjectURL(s.previewUrl));return;}
     const batas=kalimatId!=null?MAKS_FOTO_PER_KALIMAT:MAKS_FOTO_PER_SIMPAN;
-    if(items.length>batas){alert(kalimatId!=null?`Terlalu banyak foto untuk satu kalimat: ${items.length} foto, maksimal ${MAKS_FOTO_PER_KALIMAT} per unggahan. Pilih sebagian dulu, lalu tambahkan sisanya.`:pesanMelebihiBatasFoto(items.length));items.forEach(s=>URL.revokeObjectURL(s.previewUrl));return;}
+    if(items.length>batas){alert(kalimatId!=null?`Terlalu banyak foto untuk satu pekerjaan: ${items.length} foto, maksimal ${MAKS_FOTO_PER_KALIMAT} per unggahan. Pilih sebagian dulu, lalu tambahkan sisanya.`:pesanMelebihiBatasFoto(items.length));items.forEach(s=>URL.revokeObjectURL(s.previewUrl));return;}
     setMengunggah({entriId:e.id,kalimatId});
     try{
       const label=`Proyek Luar ${String(p.nama_lokasi||p.id)} ${e.tanggal}`;
@@ -436,7 +436,7 @@ export function ProyekLuarView({user}:{user:any}){
                             const hanyaDitolak=milikIni.length>0&&milikIni.every(d=>d.jenis==="tambah"?!!d.ditolak:d.jenis==="ubah"?(!!d.ditolak||!!d.bentrok):false);
                             if(hanyaDitolak){alert('Ada tulisan yang ditolak server / bentrok - lihat "Tulisan belum tersimpan" atau kotak ubah di proyek ini untuk memilih Coba lagi / Buang.');return;}
                             const ada=milikIni.length>0||[...ids].some(id=>drafAda[kunciEntri(id)]);
-                            if(!ada){alert("Semua kalimat sudah tersimpan.");return;}
+                            if(!ada){alert("Semua pekerjaan sudah tersimpan.");return;}
                             window.dispatchEvent(new CustomEvent(EVENT_SIMPAN_KALIMAT_PL,{detail:p.id}));kirimDrafRef.current();}}
                           style={{flex:1,minHeight:46,borderRadius:10,border:0,background:WARNA.aksen,color:"#fff",fontSize:13.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Simpan</button>
                         {pembuat&&<button onClick={()=>tandaiSelesai(p)}

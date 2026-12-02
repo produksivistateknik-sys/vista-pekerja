@@ -14,7 +14,7 @@
 import { supabase } from './supabase'
 import { klasifikasiErrorSimpan } from './koneksi'
 import { bentrokCatatanPL } from './proyekLuarPantau'
-import { pecahKalimatPL } from './proyekLuarKalimat'
+import { pecahKalimatPL, istilahPL } from './proyekLuarKalimat'
 
 const KUNCI_LS = 'vista_pekerja_draf_kalimat_pl_v1'
 export const EVENT_DRAF_KALIMAT_PL = 'draf-kalimat-pl'
@@ -92,7 +92,7 @@ const kelas = (error: any): HasilKirimKalimat => {
   if (bentrokCatatanPL(error)) return { status: 'bentrok', error }
   return { status: klasifikasiErrorSimpan(error).jenis === 'koneksi' ? 'koneksi' : 'ditolak', error }
 }
-const pesanGalat = (e: any) => String(e?.message || e || 'ditolak server').slice(0, 300)
+const pesanGalat = (e: any) => istilahPL(String(e?.message || e || 'ditolak server')).slice(0, 300)   // ditampilkan di "Tulisan belum tersimpan"
 
 async function kirimSatu(d: DrafTambahKalimat | DrafUbahKalimat): Promise<HasilKirimKalimat> {
   try {
