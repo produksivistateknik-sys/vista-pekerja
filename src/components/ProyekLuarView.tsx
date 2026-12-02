@@ -141,7 +141,7 @@ export function ProyekLuarView({user}:{user:any}){
       const hk2=await kirimSemuaDrafKalimat(user.id);
       if(h.terkirim.length||hk2.terkirim.length)fetchLaporan();
       const ditolak=[...h.ditolak,...hk2.ditolak];
-      if(ditolak.length)alert(`${ditolak.length} catatan/pekerjaan tidak bisa disimpan (tulisan pekerjaan tetap di HP - buka proyeknya):\n${ditolak.map(d=>"• "+istilahPL(d.error?.message||String(d.error))).join("\n")}`);
+      if(ditolak.length)alert(`${ditolak.length} tulisan pekerjaan tidak bisa disimpan (tulisan tetap di HP - buka proyeknya):\n${ditolak.map(d=>"• "+istilahPL(d.error?.message||String(d.error))).join("\n")}`);
       if(hk2.bentrok.length)alert(`${hk2.bentrok.length} pekerjaan baru saja diubah/dihapus orang lain - buka proyeknya untuk memilih versi.`);
       }catch(err){console.error("[Proyek Luar] gagal mengirim draf:",err);}
       finally{setMengirimDraf(false);berjalan=false;}
@@ -189,7 +189,7 @@ export function ProyekLuarView({user}:{user:any}){
     setMembukaEntri(p.id);
     try{
       const{error}=await supabase.rpc("buka_entri_proyek_luar" as any,{p_proyek_id:p.id,p_pekerja_id:user.id,p_operator_nama:namaOperator,p_divisi:user.divisi,p_tanggal:tanggal} as any);
-      if(error){alertGagalSimpan(error,`Tambah pekerjaan Proyek Luar ${p.id}`,{aksi:"tambah pekerjaan proyek luar",ulangi:"Tambah pekerjaan",catatanKoneksi:"Pekerjaan BELUM ditambahkan - coba lagi saat sinyal ada."});return;}
+      if(error){alertGagalSimpan(error,`Tambah laporan hari Proyek Luar ${p.id}`,{aksi:"tambah laporan hari proyek luar",ulangi:"Tambah laporan hari",catatanKoneksi:"Laporan hari BELUM ditambahkan - coba lagi saat sinyal ada."});return;}
       await fetchLaporan();
     }finally{setMembukaEntri(null);}
   };
@@ -253,9 +253,10 @@ export function ProyekLuarView({user}:{user:any}){
     setEntriList(prev=>prev.map((x:any)=>x.id===e.id?{...x,...(data as any)}:x));
   };
   const hapusEntri=async(e:any)=>{
-    if(!confirm(`Hapus pekerjaan tanggal ${e.tanggal}?\n\nCatatan & foto hari itu disembunyikan (admin masih bisa memulihkan).`))return;
+    const nPek=kalimatEntriPL(kalimatList,Number(e.id)).length,nDok=Array.isArray(e.foto)?e.foto.length:0;
+    if(!confirm(`Hapus laporan hari ${e.tanggal}?\n\n${nPek} pekerjaan dan ${nDok} dokumentasi di laporan ini ikut disembunyikan (admin masih bisa memulihkan).`))return;
     const{error}=await supabase.rpc("hapus_entri_proyek_luar" as any,{p_entri_id:e.id,p_oleh:namaOperator,p_pekerja_id:user.id,p_admin:false} as any);
-    if(error){alertGagalSimpan(error,`Hapus entri Proyek Luar ${e.id}`,{aksi:"hapus entri proyek luar",catatanServer:"Pekerjaan belum terhapus."});return;}
+    if(error){alertGagalSimpan(error,`Hapus entri Proyek Luar ${e.id}`,{aksi:"hapus entri proyek luar",catatanServer:"Laporan hari belum terhapus."});return;}
     buangDrafFotoPL(id=>id===Number(e.id),Number(user.id)).catch(er=>console.error("[Proyek Luar] buang draf foto entri terhapus gagal:",er));
     fetchLaporan();
   };
@@ -271,9 +272,9 @@ export function ProyekLuarView({user}:{user:any}){
       &&(d.jenis!=="ubah"||String(d.teks||"").trim()!==String(d.dasar||"").trim())).length+[...ids].filter(id=>bacaSemuaDraf()[kunciEntri(id)]).length;
     const unggah=mengunggah!=null&&ids.has(Number(mengunggah.entriId));
     const nFotoHp=await jumlahFotoPekerjaanBelumTerkirim(ids,Number(user.id)); // foto form "Pekerjaan baru" / pekerjaan menunggu sinyal (antrean HP)
-    if(nFotoHp>0&&!confirm(`${nFotoHp} foto pekerjaan di proyek ini masih ada di HP (belum ditambahkan / menunggu sinyal). Pekerjaan baru TIDAK bisa ditambahkan lagi sesudah proyek Selesai.\n\nTetap selesaikan proyek sekarang?`))return;
+    if(nFotoHp>0&&!confirm(`${nFotoHp} dokumentasi pekerjaan di proyek ini masih ada di HP (belum ditambahkan / menunggu sinyal). Pekerjaan baru TIDAK bisa ditambahkan lagi sesudah proyek Selesai.\n\nTetap selesaikan proyek sekarang?`))return;
     if((sisa||unggah)&&!confirm(`${unggah?"Foto masih diunggah. ":""}${sisa?`${sisa} tulisan Anda di proyek ini belum tersimpan ke server. `:""}Tekan Batal lalu Simpan dan tunggu sampai terkirim.\n\nTetap selesaikan proyek sekarang? (Tulisan yang belum terkirim akan ditolak, tapi tetap ada di HP ini.)`))return;
-    if(!confirm(`Tandai proyek "${p.nama_lokasi}" Selesai?\n\nSetelah Selesai, pekerjaan tidak bisa ditambah lagi (hanya admin yang bisa membuka kembali).`))return;
+    if(!confirm(`Tandai proyek "${p.nama_lokasi}" Selesai?\n\nSetelah Selesai, laporan hari & pekerjaan tidak bisa ditambah lagi (hanya admin yang bisa membuka kembali).`))return;
     const{error}=await supabase.rpc("ubah_status_proyek_luar" as any,{p_proyek_id:p.id,p_status:"selesai",p_oleh:namaOperator,p_pekerja_id:user.id,p_admin:false} as any);
     if(error){alertGagalSimpan(error,`Selesai Proyek Luar ${p.id}`,{aksi:"tandai selesai proyek luar"});return;}
     fetchLaporan();
@@ -311,7 +312,7 @@ export function ProyekLuarView({user}:{user:any}){
           onUlangi={()=>{if(gagalIni)unggahFotoKeEntri(p,e,gagalIni.items,gagalIni.kalimatId);}}/>
         {bisaUbah&&(
           <div style={{display:"flex",justifyContent:"flex-end",marginTop:8}}>
-            <button onClick={()=>hapusEntri(e)} style={{border:0,background:"none",padding:"10px 4px",minHeight:40,color:"#b91c1c",fontSize:11.5,fontWeight:700,cursor:"pointer"}}>Hapus pekerjaan ini</button>
+            <button onClick={()=>hapusEntri(e)} style={{border:0,background:"none",padding:"10px 4px",minHeight:40,color:"#b91c1c",fontSize:11.5,fontWeight:700,cursor:"pointer"}}>{e.tanggal===hk?"Hapus laporan hari ini":`Hapus laporan ${e.tanggal}`}</button>
           </div>
         )}
       </div>
@@ -337,7 +338,7 @@ export function ProyekLuarView({user}:{user:any}){
 
       {jmlDraf>0&&(
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,fontSize:12,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:10,padding:"8px 10px",marginBottom:12}}>
-          <span>⏳ {jmlDraf} catatan belum terkirim - aman di HP ini, dikirim otomatis saat sinyal kembali.</span>
+          <span>⏳ {jmlDraf} tulisan pekerjaan belum terkirim - aman di HP ini, dikirim otomatis saat sinyal kembali.</span>
           <button onClick={()=>kirimDrafRef.current()} disabled={mengirimDraf} style={{flexShrink:0,border:0,background:"#d97706",color:"#fff",borderRadius:7,padding:"5px 9px",fontSize:11.5,fontWeight:700,cursor:"pointer"}}>{mengirimDraf?"Mengirim...":"Kirim sekarang"}</button>
         </div>
       )}
@@ -346,7 +347,7 @@ export function ProyekLuarView({user}:{user:any}){
         <SectionCard icon="🏗" title="Proyek Luar Baru">
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{fontSize:12,color:"#475569",background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:10,padding:"8px 10px",lineHeight:1.45}}>
-              Proyek dibuat <b>sekali</b>. Hari berikutnya buka proyeknya di <b>Daftar Proyek</b> lalu tekan <b>+ Tambah pekerjaan</b>. Catatan & foto langsung tersimpan dan terlihat admin.
+              Proyek dibuat <b>sekali</b>. Hari berikutnya buka proyeknya di <b>Daftar Proyek</b> lalu tekan <b>+ Tambah laporan hari ini</b>. Pekerjaan & dokumentasi langsung tersimpan dan terlihat admin.
             </div>
             <div>
               <label style={{fontSize:11,fontWeight:700,color:"#64748b",display:"block",marginBottom:4}}>Nama Proyek</label>
@@ -359,7 +360,7 @@ export function ProyekLuarView({user}:{user:any}){
                 style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:13,fontFamily:"inherit",boxSizing:"border-box"}}/>
             </div>
             <div>
-              <label style={{fontSize:11,fontWeight:700,color:"#64748b",display:"block",marginBottom:4}}>Tanggal Pekerjaan Pertama</label>
+              <label style={{fontSize:11,fontWeight:700,color:"#64748b",display:"block",marginBottom:4}}>Tanggal Laporan Pertama</label>
               <input type="date" value={formBaru.tanggal} max={hk} onChange={e=>setFormBaru({...formBaru,tanggal:e.target.value})}
                 style={{width:"100%",padding:"10px 12px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:13,fontFamily:"inherit",boxSizing:"border-box"}}/>
               <div style={{fontSize:10.5,color:WARNA.redup,marginTop:4}}>Hari kerja: pukul 00.00-06.59 masih dihitung tanggal kemarin.</div>
@@ -410,7 +411,7 @@ export function ProyekLuarView({user}:{user:any}){
                   <div style={{minWidth:0}}>
                     <div style={{fontWeight:700,fontSize:13,color:"#1e293b"}}>{p.nama_lokasi}</div>
                     <div style={{fontSize:11,color:WARNA.redup,marginTop:2}}>📍 {p.lokasi||p.nama_lokasi} · {es.length} hari{es[0]?` · terakhir ${es[0].tanggal}`:""}{aktivitasPL(p)?` · diperbarui ${labelWaktuPL(aktivitasPL(p))}`:""}</div>
-                    {tertunda&&<div style={{fontSize:10.5,color:"#b45309",fontWeight:700,marginTop:2}}>⏳ catatan belum terkirim</div>}
+                    {tertunda&&<div style={{fontSize:10.5,color:"#b45309",fontWeight:700,marginTop:2}}>⏳ tulisan belum terkirim</div>}
                   </div>
                   <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
                     {p.is_archived&&<span style={{background:"#f1f5f9",color:"#64748b",borderRadius:20,padding:"3px 10px",fontSize:10.5,fontWeight:700}}>Arsip</span>}
@@ -427,13 +428,13 @@ export function ProyekLuarView({user}:{user:any}){
                           style={{flex:"0 0 auto",padding:"8px 10px",borderRadius:10,border:"1.5px solid #e2e8f0",fontSize:12.5,fontFamily:"inherit"}}/>
                         <button onClick={()=>tambahPekerjaan(p)} disabled={membukaEntri!=null||sudahAda}
                           style={{flex:1,padding:"9px 10px",borderRadius:10,border:0,background:sudahAda?"#e2e8f0":WARNA.aksen,color:sudahAda?"#64748b":"#fff",fontSize:12.5,fontWeight:700,cursor:sudahAda?"default":"pointer",fontFamily:"inherit"}}>
-                          {membukaEntri===p.id?"Membuka...":sudahAda?"Sudah ada - isi di bawah":tgl===hk?"+ Tambah pekerjaan hari ini":`+ Tambah pekerjaan ${tgl}`}
+                          {membukaEntri===p.id?"Membuka...":sudahAda?"Sudah ada - isi di bawah":tgl===hk?"+ Tambah laporan hari ini":`+ Tambah laporan ${tgl}`}
                         </button>
                       </div>
                     ):(
-                      <div style={{fontSize:11.5,color:"#16a34a",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,padding:"6px 10px",marginBottom:12}}>Proyek Selesai - pekerjaan tidak bisa ditambah. Hanya admin yang bisa membuka kembali.</div>
+                      <div style={{fontSize:11.5,color:"#16a34a",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,padding:"6px 10px",marginBottom:12}}>Proyek Selesai - laporan hari tidak bisa ditambah. Hanya admin yang bisa membuka kembali.</div>
                     )}
-                    {es.length===0&&<div style={{fontSize:12,color:WARNA.redup,marginBottom:10}}>Belum ada pekerjaan.</div>}
+                    {es.length===0&&<div style={{fontSize:12,color:WARNA.redup,marginBottom:10}}>Belum ada laporan hari.</div>}
                     {es.map(e=>blokEntri(p,e))}
                     {p.status==="berlangsung"&&es.some(e=>Number(e.pekerja_id)===Number(user.id))&&(
                       <div style={{display:"flex",gap:8,marginBottom:10}}>
