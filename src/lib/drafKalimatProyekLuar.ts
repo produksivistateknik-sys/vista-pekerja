@@ -14,7 +14,7 @@
 import { supabase } from './supabase'
 import { klasifikasiErrorSimpan } from './koneksi'
 import { bentrokCatatanPL } from './proyekLuarPantau'
-import { pecahKalimatPL } from './proyekLuarKalimat'
+import { pecahKalimatPL, istilahPL } from './proyekLuarKalimat'
 
 const KUNCI_LS = 'vista_pekerja_draf_kalimat_pl_v1'
 export const EVENT_DRAF_KALIMAT_PL = 'draf-kalimat-pl'
@@ -92,7 +92,7 @@ const kelas = (error: any): HasilKirimKalimat => {
   if (bentrokCatatanPL(error)) return { status: 'bentrok', error }
   return { status: klasifikasiErrorSimpan(error).jenis === 'koneksi' ? 'koneksi' : 'ditolak', error }
 }
-const pesanGalat = (e: any) => String(e?.message || e || 'ditolak server').slice(0, 300)
+const pesanGalat = (e: any) => istilahPL(String(e?.message || e || 'ditolak server')).slice(0, 300)   // ditampilkan di "Tulisan belum tersimpan"
 
 async function kirimSatu(d: DrafTambahKalimat | DrafUbahKalimat): Promise<HasilKirimKalimat> {
   try {
@@ -152,7 +152,8 @@ export function kirimSemuaDrafKalimat(pekerjaId: number): Promise<{ terkirim: st
     const hasil = { terkirim: [] as string[], bentrok: [] as string[], ditolak: [] as { kunci: string; error: any }[] }
     for (const k of Object.keys(bacaSemuaDrafKalimat())) {
       const d = bacaSemuaDrafKalimat()[k]   // dibaca ULANG tiap butir: operator bisa mengetik lagi selama butir sebelumnya terkirim
-      if (!d || !milik(d, pekerjaId) || d.jenis === 'ketik' || d.ditolak || (d.jenis === 'ubah' && (!d.menunggu || d.bentrok))) continue
+      // (2 Des 2026, pekerjaan satu langkah) draf 'tambah' teks saja TIDAK dikirim lagi (pekerjaan wajib berfoto) - dipindah ke form
+      if (!d || !milik(d, pekerjaId) || d.jenis === 'ketik' || d.jenis === 'tambah' || d.ditolak || (d.jenis === 'ubah' && (!d.menunggu || d.bentrok))) continue
       const r = await kirimKunci(k)
       if (!r) continue
       if (r.status === 'ok') hasil.terkirim.push(k)

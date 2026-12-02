@@ -12,8 +12,9 @@ import { aktivitasPL, labelWaktuPL, entriAktifPL } from "../lib/proyekLuarPantau
 import { bacaSemuaDraf, kirimSemuaDraf, kunciEntri, hapusDraf, idDariKunci, EVENT_DRAF_CATATAN_PL } from "../lib/drafCatatanProyekLuar";
 import { kirimSemuaDrafKalimat, jumlahDrafKalimatMenunggu, bacaSemuaDrafKalimat, alihkanDrafCatatanLama, EVENT_DRAF_KALIMAT_PL } from "../lib/drafKalimatProyekLuar";
 import type { DrafCatatan } from "../lib/drafCatatanProyekLuar";
-import { kalimatEntriPL, type KalimatPL, type FotoKalimatPL } from "../lib/proyekLuarKalimat";
+import { kalimatEntriPL, istilahPL, type KalimatPL, type FotoKalimatPL } from "../lib/proyekLuarKalimat";
 import { KalimatProyekLuarEntri, EVENT_SIMPAN_KALIMAT_PL, MAKS_FOTO_PER_KALIMAT } from "./KalimatProyekLuarEntri";
+import { jumlahFotoPekerjaanBelumTerkirim, buangDrafFotoPL } from "../lib/pekerjaanFotoPL";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PROYEK LUAR (30 Agu 2026) - laporan/dokumentasi pekerjaan operator di proyek eksternal,
@@ -101,7 +102,10 @@ export function ProyekLuarView({user}:{user:any}){
       if(nomor===nomorMuatRef.current)setGalatMuat(err?.message||"gagal memuat");
     }finally{if(nomor===nomorMuatRef.current)setLoading(false);}
   };
-  useSaatFotoAntreanTertempel(()=>{fetchLaporan();}); // (18 Okt 2026) foto dari antrean HP tertempel -> muat ulang
+  useSaatFotoAntreanTertempel(()=>{fetchLaporan();});
+  useEffect(()=>{ // (2 Des 2026) draf foto form "Pekerjaan baru" milik operator yang > 30 hari tidak ditambahkan -> dibuang (kuota HP)
+    buangDrafFotoPL((_id,umur)=>umur>30*86400000,Number(user.id)).catch(er=>console.error("[Proyek Luar] buang draf foto lama gagal:",er));
+  },[user.id]); // (18 Okt 2026) foto dari antrean HP tertempel -> muat ulang
   useEffect(()=>{
     fetchLaporan();
     const ch=supabase.channel("realtime-proyek-luar-"+user.divisi+"-"+user.id)
@@ -137,8 +141,8 @@ export function ProyekLuarView({user}:{user:any}){
       const hk2=await kirimSemuaDrafKalimat(user.id);
       if(h.terkirim.length||hk2.terkirim.length)fetchLaporan();
       const ditolak=[...h.ditolak,...hk2.ditolak];
-      if(ditolak.length)alert(`${ditolak.length} catatan/kalimat tidak bisa disimpan (tulisan kalimat tetap di HP - buka proyeknya):\n${ditolak.map(d=>"• "+(d.error?.message||d.error)).join("\n")}`);
-      if(hk2.bentrok.length)alert(`${hk2.bentrok.length} kalimat baru saja diubah/dihapus orang lain - buka proyeknya untuk memilih versi.`);
+      if(ditolak.length)alert(`${ditolak.length} catatan/pekerjaan tidak bisa disimpan (tulisan pekerjaan tetap di HP - buka proyeknya):\n${ditolak.map(d=>"• "+istilahPL(d.error?.message||String(d.error))).join("\n")}`);
+      if(hk2.bentrok.length)alert(`${hk2.bentrok.length} pekerjaan baru saja diubah/dihapus orang lain - buka proyeknya untuk memilih versi.`);
       }catch(err){console.error("[Proyek Luar] gagal mengirim draf:",err);}
       finally{setMengirimDraf(false);berjalan=false;}
       if(ulang){ulang=false;kirim();}
@@ -220,7 +224,7 @@ export function ProyekLuarView({user}:{user:any}){
     if(items.length===0)return;
     if(mengunggah!=null){alert("Tunggu unggahan foto sebelumnya selesai, lalu pilih fotonya lagi.");items.forEach(s=>URL.revokeObjectURL(s.previewUrl));return;}
     const batas=kalimatId!=null?MAKS_FOTO_PER_KALIMAT:MAKS_FOTO_PER_SIMPAN;
-    if(items.length>batas){alert(kalimatId!=null?`Terlalu banyak foto untuk satu kalimat: ${items.length} foto, maksimal ${MAKS_FOTO_PER_KALIMAT} per unggahan. Pilih sebagian dulu, lalu tambahkan sisanya.`:pesanMelebihiBatasFoto(items.length));items.forEach(s=>URL.revokeObjectURL(s.previewUrl));return;}
+    if(items.length>batas){alert(kalimatId!=null?`Terlalu banyak foto untuk satu pekerjaan: ${items.length} foto, maksimal ${MAKS_FOTO_PER_KALIMAT} per unggahan. Pilih sebagian dulu, lalu tambahkan sisanya.`:pesanMelebihiBatasFoto(items.length));items.forEach(s=>URL.revokeObjectURL(s.previewUrl));return;}
     setMengunggah({entriId:e.id,kalimatId});
     try{
       const label=`Proyek Luar ${String(p.nama_lokasi||p.id)} ${e.tanggal}`;
@@ -252,6 +256,7 @@ export function ProyekLuarView({user}:{user:any}){
     if(!confirm(`Hapus pekerjaan tanggal ${e.tanggal}?\n\nCatatan & foto hari itu disembunyikan (admin masih bisa memulihkan).`))return;
     const{error}=await supabase.rpc("hapus_entri_proyek_luar" as any,{p_entri_id:e.id,p_oleh:namaOperator,p_pekerja_id:user.id,p_admin:false} as any);
     if(error){alertGagalSimpan(error,`Hapus entri Proyek Luar ${e.id}`,{aksi:"hapus entri proyek luar",catatanServer:"Pekerjaan belum terhapus."});return;}
+    buangDrafFotoPL(id=>id===Number(e.id),Number(user.id)).catch(er=>console.error("[Proyek Luar] buang draf foto entri terhapus gagal:",er));
     fetchLaporan();
   };
   const hapusProyek=async(p:any)=>{
@@ -265,6 +270,8 @@ export function ProyekLuarView({user}:{user:any}){
     const sisa=Object.values(bacaSemuaDrafKalimat()).filter(d=>ids.has(Number(d.entriId))&&Number(d.pekerjaId)===Number(user.id)&&String(d.teks||"").trim()
       &&(d.jenis!=="ubah"||String(d.teks||"").trim()!==String(d.dasar||"").trim())).length+[...ids].filter(id=>bacaSemuaDraf()[kunciEntri(id)]).length;
     const unggah=mengunggah!=null&&ids.has(Number(mengunggah.entriId));
+    const nFotoHp=await jumlahFotoPekerjaanBelumTerkirim(ids,Number(user.id)); // foto form "Pekerjaan baru" / pekerjaan menunggu sinyal (antrean HP)
+    if(nFotoHp>0&&!confirm(`${nFotoHp} foto pekerjaan di proyek ini masih ada di HP (belum ditambahkan / menunggu sinyal). Pekerjaan baru TIDAK bisa ditambahkan lagi sesudah proyek Selesai.\n\nTetap selesaikan proyek sekarang?`))return;
     if((sisa||unggah)&&!confirm(`${unggah?"Foto masih diunggah. ":""}${sisa?`${sisa} tulisan Anda di proyek ini belum tersimpan ke server. `:""}Tekan Batal lalu Simpan dan tunggu sampai terkirim.\n\nTetap selesaikan proyek sekarang? (Tulisan yang belum terkirim akan ditolak, tapi tetap ada di HP ini.)`))return;
     if(!confirm(`Tandai proyek "${p.nama_lokasi}" Selesai?\n\nSetelah Selesai, pekerjaan tidak bisa ditambah lagi (hanya admin yang bisa membuka kembali).`))return;
     const{error}=await supabase.rpc("ubah_status_proyek_luar" as any,{p_proyek_id:p.id,p_status:"selesai",p_oleh:namaOperator,p_pekerja_id:user.id,p_admin:false} as any);
@@ -434,10 +441,13 @@ export function ProyekLuarView({user}:{user:any}){
                             const ids=new Set(es.filter(e=>Number(e.pekerja_id)===Number(user.id)).map(e=>Number(e.id)));
                             const milikIni=Object.values(bacaSemuaDrafKalimat()).filter(d=>ids.has(d.entriId)&&Number(d.pekerjaId)===Number(user.id)&&String(d.teks||"").trim()&&(d.jenis!=="ubah"||String(d.teks||"").trim()!==String(d.dasar||"").trim()));
                             const hanyaDitolak=milikIni.length>0&&milikIni.every(d=>d.jenis==="tambah"?!!d.ditolak:d.jenis==="ubah"?(!!d.ditolak||!!d.bentrok):false);
-                            if(hanyaDitolak){alert('Ada tulisan yang ditolak server / bentrok - lihat "Tulisan belum tersimpan" atau kotak ubah di proyek ini untuk memilih Coba lagi / Buang.');return;}
+                            const det={proyekId:p.id,ada:false};   // form pekerjaan baru / kotak ubah yang berisi menandai ada=true (sinkron)
+                            window.dispatchEvent(new CustomEvent(EVENT_SIMPAN_KALIMAT_PL,{detail:det}));
+                            if(det.ada){kirimDrafRef.current();return;}
+                            if(hanyaDitolak){alert('Ada tulisan yang ditolak server / bentrok - lihat "Tulisan belum tersimpan" atau kotak ubah di proyek ini untuk memilih Buang / Salin.');return;}
                             const ada=milikIni.length>0||[...ids].some(id=>drafAda[kunciEntri(id)]);
-                            if(!ada){alert("Semua kalimat sudah tersimpan.");return;}
-                            window.dispatchEvent(new CustomEvent(EVENT_SIMPAN_KALIMAT_PL,{detail:p.id}));kirimDrafRef.current();}}
+                            if(!ada){alert("Semua pekerjaan sudah tersimpan.");return;}
+                            kirimDrafRef.current();}}
                           style={{flex:1,minHeight:46,borderRadius:10,border:0,background:WARNA.aksen,color:"#fff",fontSize:13.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Simpan</button>
                         {pembuat&&<button onClick={()=>tandaiSelesai(p)}
                           style={{flex:1,minHeight:46,borderRadius:10,border:"1.5px solid #86efac",background:"#f0fdf4",color:"#15803d",fontSize:13.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Selesaikan proyek</button>}
