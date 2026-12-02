@@ -7,6 +7,7 @@ import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
 import { ringkasAlasanGagal } from "../lib/koneksi";
 import { penyebabTanpaRincian, sudahCukupUmurTanpaRincian } from "../lib/rekapPermintaanArsip";
 import { getLocalDateStr, rentangHariLokal } from "../lib/dateHelpers";
+import { BarisMerk } from "./MerkPermintaanTampil"; // (3 Des 2026) baris ringan bila merk diganti Gudang
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB PERMINTAAN BARANG (BBMB & BBMU) - sistem request/approve pengeluaran
@@ -582,7 +583,7 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
                 {(r.items||[]).map((it:any)=>(
                   <div key={it.id} style={{background:"#f8fafc",borderRadius:8,padding:"6px 10px"}}>
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
-                      <span style={{fontSize:12.5,fontWeight:600,color:"#334155",flex:1,minWidth:0}}>{it.nama_komponen} <span style={{color:"#64748b",fontWeight:500}}>×{it.qty}{it.satuan?` ${it.satuan}`:""}</span></span>
+                      <span style={{fontSize:12.5,fontWeight:600,color:"#334155",flex:1,minWidth:0}}>{it.nama_komponen} <span style={{color:"#64748b",fontWeight:500}}>×{it.qty}{it.satuan?` ${it.satuan}`:""}</span><BarisMerk it={it} ringan/></span>
                       {/* REVISI (2 Sep 2026) - badge dulu macet di "Disiapkan" walau sudah_diambil
                           udah true (baris "Sudah diambil oleh..." di bawah cuma nambah, badge
                           atas gak ikut ganti). Sekarang badge nunjukin status TERKINI - begitu

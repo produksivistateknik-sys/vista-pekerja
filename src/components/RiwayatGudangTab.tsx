@@ -160,7 +160,7 @@ export function RiwayatGudangTab({adminName}:{adminName:string}){
   const q=search.trim().toLowerCase();
   const filteredRows=rows
     .filter((r:any)=>!q||[
-      r.perm.operator_nama,r.updated_by,r.diambil_oleh,r.perm.panel_nama,r.perm.proyek,r.perm.wo_number,r.nama_komponen,r.merk,
+      r.perm.operator_nama,r.updated_by,r.diambil_oleh,r.perm.panel_nama,r.perm.proyek,r.perm.wo_number,r.nama_komponen,r.merk,r.merk_dikeluarkan,
     ].some(v=>(v||"").toLowerCase().includes(q)))
     .filter((r:any)=>statusFilter==="ALL"||statusKeyOf(r)===statusFilter);
 
