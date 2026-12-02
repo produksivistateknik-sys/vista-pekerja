@@ -136,10 +136,12 @@ export function RekapPermintaanTab(){
   const rowsDisplayed=useMemo(()=>{
     const q=search.trim().toLowerCase();
     if(!q)return rowsFull;
-    return rowsFull.filter(r=>r.nama.toLowerCase().includes(q)||(r.merk||"").toLowerCase().includes(q));
+    return rowsFull.filter(r=>[r.nama,r.merk,...r.merkDimintaDiganti].some(v=>(v||"").toLowerCase().includes(q)));
   },[rowsFull,search]);
 
-  // Print - SAMA PERSIS openPrintWindow vista-teknik (window baru isi HTML mandiri + 3 kolom tanda
+  // Print - isi kolom & kunci baris SAMA dgn openPrintWindow vista-teknik (fungsi bersama kelompokRekapPerMerk); (3 Des 2026) admin
+  // kini berkelompok per divisi + pilihan "Sertakan rincian" - Rekap Gudang sengaja ringkas (tanpa rincian/accordion).
+  // Dulu: SAMA PERSIS openPrintWindow vista-teknik (window baru isi HTML mandiri + 3 kolom tanda
   // tangan), biar dokumen yang dicetak dari sini identik dengan yang dicetak admin/planner di vista-teknik.
   // KOP SURAT RESMI (7 Okt 2026): kop penuh di halaman 1, kop ringkas di halaman lanjutan - lib/kopSuratKonfig.ts
   // (SALINAN IDENTIK dari vista-teknik, cek dgn `npm run cek:kop`). Isi dokumen TIDAK berubah.
