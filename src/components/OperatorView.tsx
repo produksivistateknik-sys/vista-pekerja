@@ -520,7 +520,12 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   // ulang. Sekarang tiap aplikasi balik aktif, data panel tugas hari ini dimuat ulang diam-diam (tanpa
   // spinner). Panel yang masih punya ketikan unit BELUM terkirim (antrian debounce qtyWriteTimers)
   // dilewati supaya angka yang baru diketik operator tidak tertimpa.
+  // (2 Des 2026, "memuat terus") panel select * = ±330 KB utk 30 panel; saat HP dibuka lagi berulang (kunci layar) dimuat paling
+  // sering sekali per 60 dtk - perubahan panel di antaranya tetap masuk lewat realtime 'realtime-panels-pekerja'.
+  const JARAK_MIN_PANEL_SAAT_TAMPIL_MS=60000;
+  const panelTerakhirDimuatRef=useRef(0);
   const refreshPanelsSilent=async()=>{
+    panelTerakhirDimuatRef.current=Date.now();
     const panelIds=[...new Set(renharRef.current.map((t:any)=>t.panel_id||t.panelId).filter(Boolean))];
     if(!panelIds.length)return;
     const{data,error}=await supabase.from("panels").select("*").in("id",panelIds as any);
@@ -656,7 +661,10 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // nge-trigger refetch. refreshTimerData() silent (gak ada spinner/loadingData), jadi aman
     // dipanggil tiap kali tab balik aktif tanpa bikin UI kedip-kedip kayak loadData() penuh.
     const onVisible=()=>{
-      if(document.visibilityState==="visible"){refreshTimerData();refreshPanelsSilent();}
+      if(document.visibilityState==="visible"){
+        refreshTimerData();
+        if(Date.now()-panelTerakhirDimuatRef.current>=JARAK_MIN_PANEL_SAAT_TAMPIL_MS)refreshPanelsSilent();
+      }
     };
     document.addEventListener("visibilitychange",onVisible);
     return()=>{
@@ -681,7 +689,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
       const {data:panels}=await supabase.from("panels").select("*").in("id",panelIds as any);
       const map:Record<number,any>={};
       (panels??[]).forEach((p:any)=>{map[p.id]=p;});
-      setPanelsMap(map);
+      setPanelsMap(map);panelTerakhirDimuatRef.current=Date.now(); // muat penuh juga dihitung (Tahap 3 jarak min)
     } else {
       setPanelsMap({});
     }
