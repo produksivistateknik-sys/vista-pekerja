@@ -8,6 +8,7 @@ import { DIVISI_CONFIG } from "./lib/panelTypes";
 import { BerandaOperator, HeaderOperator } from "./components/BerandaOperator";
 import { BannerPengingat, LaciPengingat } from "./components/PengingatWiring";
 import { usePengingatWiring } from "./lib/usePengingatWiring";
+import { buatJedaGabung } from "./lib/jedaGabung";
 import type { KartuPengingat } from "./lib/pengingatWiring";
 import { GCss } from "./lib/globalCss";
 import { WARNA } from "./lib/warnaTema";
@@ -406,11 +407,14 @@ export default function App(){
       }
     };
     fetchNotifCount();
+    // (2 Des 2026, "memuat terus") event permintaan seluruh pabrik digabung per semburan (lib/jedaGabung) - dulu tiap event
+    // langsung 2 query di SETIAP HP. Isi lencana & daftar target navigasi tidak berubah.
+    const jeda=buatJedaGabung(fetchNotifCount);
     const ch=supabase.channel("realtime-operator-notif-"+user.id)
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},fetchNotifCount)
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},fetchNotifCount)
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},()=>jeda.panggil())
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},()=>jeda.panggil())
       .subscribe();
-    return()=>{cancelled=true;supabase.removeChannel(ch);};
+    return()=>{cancelled=true;jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.id,user?.divisi]);
 
