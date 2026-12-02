@@ -618,7 +618,9 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
         // dulu tiap klik Mulai/Pilih Operator kerasa kayak "restart" penuh di HP operator.
         if(payload.eventType==="DELETE"){
           const oldRow=payload.old;
-          if(oldRow?.id)setRenhar(prev=>prev.filter((t:any)=>t.id!==oldRow.id));
+          // (2 Des 2026, "memuat terus") id yang BUKAN milik daftar ini (divisi/tanggal lain - event renhar tanpa filter) -> state
+          // tetap sama (referensi sama), jadi tidak ada render ulang & kanal realtime panel tidak dilepas-pasang tiap Tarik.
+          if(oldRow?.id)setRenhar(prev=>prev.some(t=>t.id===oldRow.id)?prev.filter((t:any)=>t.id!==oldRow.id):prev);
           return;
         }
         const row=payload.new;
