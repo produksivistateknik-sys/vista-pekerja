@@ -18,21 +18,26 @@ export function buatJedaGabung(fn: () => void, jedaMs = 1500, maksMs = 5000) {
   }
 }
 
-// Penanda TULISAN SENDIRI: id baris yang baru saja ditulis HP ini (mis. konfirmasi diambil, tanda dibaca). Event realtime
-// UPDATE utk id itu dalam `masaMs` diabaikan - tampilan sudah diperbarui di tempat, muat ulang hanya membuang request.
-export type PayloadRealtime = { eventType?: string; new?: { id?: number } | null }
-export function buatPenandaTulisanSendiri(masaMs = 8000) {
-  const peta = new Map<number, number>()
+// Penanda TULISAN SENDIRI: baris yang baru saja ditulis HP ini (mis. konfirmasi diambil, tanda dibaca). Event realtime UPDATE
+// diabaikan HANYA bila (1) tabelnya sama, (2) id-nya ditandai < `masaMs` lalu, dan (3) isi baris baru COCOK dgn yang ditulis HP ini
+// (fungsi `cocok`) - perubahan lain oleh Gudang/HP lain pada baris yang sama tetap memicu muat ulang (tinjauan 2 Des 2026).
+export type PayloadRealtime = { eventType?: string; table?: string; new?: Record<string, unknown> | null }
+export function buatPenandaTulisanSendiri(tabel: string, masaMs = 8000) {
+  const peta = new Map<number, { t: number; cocok: (baru: Record<string, unknown>) => boolean }>()
   return {
-    tandai(ids: number[]) { const t = Date.now(); for (const id of ids) peta.set(id, t) },
+    tandai(ids: number[], cocok: (id: number, baru: Record<string, unknown>) => boolean) {
+      const t = Date.now()
+      for (const id of ids) peta.set(id, { t, cocok: (baru) => cocok(id, baru) })
+    },
     dariSendiri(payload: PayloadRealtime): boolean {
-      if (payload?.eventType !== 'UPDATE') return false
-      const id = payload.new?.id
-      if (id == null) return false
-      const t = peta.get(id)
-      if (t == null) return false
-      if (Date.now() - t > masaMs) { peta.delete(id); return false }
-      return true
+      if (payload?.eventType !== 'UPDATE' || payload.table !== tabel) return false
+      const baru = payload.new
+      const id = Number(baru?.id)
+      if (!baru || !Number.isFinite(id)) return false
+      const e = peta.get(id)
+      if (!e) return false
+      if (Date.now() - e.t > masaMs) { peta.delete(id); return false }
+      return e.cocok(baru)
     },
   }
 }

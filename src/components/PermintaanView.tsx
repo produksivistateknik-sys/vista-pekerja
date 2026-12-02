@@ -103,7 +103,15 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   const[confirmingId,setConfirmingId]=useState<number|null>(null);
   // (2 Des 2026, "memuat terus") tulisan HP ini sendiri (konfirmasi diambil, tanda dibaca) - event realtime-nya diabaikan,
   // tampilan sudah diperbarui di tempat. Event lain digabung per semburan (lib/jedaGabung).
-  const tulisanSendiri=useRef(buatPenandaTulisanSendiri()).current;
+  const tulisanSendiri=useRef(buatPenandaTulisanSendiri("permintaan_item")).current;
+  // Tanda dibaca: hanya event yang isinya sama dgn baris lokal (status/qty/diambil tidak berubah) yang dianggap tulisan sendiri.
+  type BarisDibaca={id:number;status?:string;qty?:number|string;sudah_diambil?:boolean|null};
+  const cocokTandaDibaca=(lokal:Map<number,BarisDibaca>)=>(id:number,baru:Record<string,unknown>)=>{
+    const l=lokal.get(id);
+    return !!l&&baru.dilihat_operator===true&&baru.status===l.status&&Number(baru.qty)===Number(l.qty)&&!!baru.sudah_diambil===!!l.sudah_diambil;
+  };
+  const sudahDikirimDibacaRef=useRef<Set<number>>(new Set()); // tanda dibaca yang sudah dikirim - tidak dikirim ulang
+  const muatDiamRef=useRef<{riwayat:()=>void;hutang:()=>void}>({riwayat:()=>{},hutang:()=>{}}); // tab/tanggal TERKINI
   const riwayatSeqRef=useRef(0); // hanya hasil muat TERBARU yang dipakai (muat diam-diam bisa tumpang tindih)
   // Filter tanggal per hari (REVISI 2 Sep 2026, pola sama persis kayak RiwayatGudangTab.tsx sisi
   // Gudang) - Riwayat Permintaan operator dulu cuma nampilin 30 terakhir tanpa filter waktu.
@@ -225,13 +233,15 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
         return diff!==0?diff:(b.created_at||"").localeCompare(a.created_at||"");
       });
       setRiwayat(merged);
-      const unreadIds=(itemRows||[]).filter((it:any)=>it.status!=="pending"&&!it.dilihat_operator).map((it:any)=>it.id);
+      const unreadRows:BarisDibaca[]=(itemRows||[]).filter(it=>it.status!=="pending"&&!it.dilihat_operator&&!sudahDikirimDibacaRef.current.has(it.id));
+      const unreadIds=unreadRows.map(it=>it.id);
       // (2 Des 2026) hanya baris yang MASIH belum dibaca di server (.eq dilihat_operator false) - tidak menulis ulang yang sudah
       // ditandai HP lain; event dari tulisan ini sendiri diabaikan (tulisanSendiri) supaya tidak memicu muat ulang lagi.
       if(unreadIds.length>0){
-        tulisanSendiri.tandai(unreadIds);
+        unreadIds.forEach(id=>sudahDikirimDibacaRef.current.add(id));
+        tulisanSendiri.tandai(unreadIds,cocokTandaDibaca(new Map(unreadRows.map(it=>[it.id,it]))));
         supabase.from("permintaan_item").update({dilihat_operator:true}).in("id",unreadIds).eq("dilihat_operator",false)
-          .then(({error})=>{if(error)console.error("[PermintaanView] gagal tandai sudah dilihat:",error);});
+          .then(({error})=>{if(error){unreadIds.forEach(id=>sudahDikirimDibacaRef.current.delete(id));console.error("[PermintaanView] gagal tandai sudah dilihat:",error);}});
       }
     } else {
       if(basi())return;
@@ -250,6 +260,7 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     fetchRiwayat();
     // (2 Des 2026) semburan event digabung jadi satu muat ulang diam-diam; event dari tulisan HP ini sendiri diabaikan.
     const jeda=buatJedaGabung(()=>fetchRiwayat(true));
+    muatDiamRef.current.riwayat=()=>fetchRiwayat(true);
     const saatEvent=(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();};
     const ch=supabase.channel(`realtime-permintaan-${jenisTab}-${divisi}`)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},saatEvent)
@@ -327,6 +338,7 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   useEffect(()=>{
     fetchHutang();
     const jeda=buatJedaGabung(()=>fetchHutang(true)); // (2 Des 2026) semburan digabung, muat ulang diam-diam
+    muatDiamRef.current.hutang=()=>fetchHutang(true);
     const ch=supabase.channel(`realtime-permintaan-hutang-${divisi}`)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();})
       .subscribe();
@@ -343,11 +355,13 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // sama persis fetchRiwayat buat BBMB/BBMU di atas.
   useEffect(()=>{
     if(jenisTab!=="HUTANG")return;
-    const unreadIds=hutangList.filter((it:any)=>it.status!=="pending"&&!it.dilihat_operator).map((it:any)=>it.id);
-    if(unreadIds.length>0){ // (2 Des 2026) hanya yang masih belum dibaca; event tulisan sendiri diabaikan; galat dicatat
-      tulisanSendiri.tandai(unreadIds);
+    const unreadRows:BarisDibaca[]=hutangList.filter(it=>it.status!=="pending"&&!it.dilihat_operator&&!sudahDikirimDibacaRef.current.has(it.id));
+    const unreadIds=unreadRows.map(it=>it.id);
+    if(unreadIds.length>0){ // (2 Des 2026) hanya yang masih belum dibaca & belum dikirim; event tulisan sendiri diabaikan; galat dicatat
+      unreadIds.forEach(id=>sudahDikirimDibacaRef.current.add(id));
+      tulisanSendiri.tandai(unreadIds,cocokTandaDibaca(new Map(unreadRows.map(it=>[it.id,it]))));
       supabase.from("permintaan_item").update({dilihat_operator:true}).in("id",unreadIds).eq("dilihat_operator",false)
-        .then(({error})=>{if(error)console.error("[PermintaanView] gagal tandai hutang sudah dilihat:",error);});
+        .then(({error})=>{if(error){unreadIds.forEach(id=>sudahDikirimDibacaRef.current.delete(id));console.error("[PermintaanView] gagal tandai hutang sudah dilihat:",error);}});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[jenisTab,hutangList]);
@@ -367,13 +381,19 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     if(confirmingId!==null)return;
     setConfirmingId(itemId);
     const patch={sudah_diambil:true,diambil_oleh:namaOperator,diambil_at:new Date().toISOString()};
-    tulisanSendiri.tandai([itemId]);
-    const{error}=await supabase.from("permintaan_item").update(patch).eq("id",itemId);
+    tulisanSendiri.tandai([itemId],(_id,baru)=>baru.sudah_diambil===true&&baru.diambil_oleh===patch.diambil_oleh&&baru.diambil_at!=null);
+    // .eq sudah_diambil false: tidak menimpa konfirmasi orang lain (diambil_oleh/diambil_at pertama tetap)
+    const{data,error}=await supabase.from("permintaan_item").update(patch).eq("id",itemId).eq("sudah_diambil",false).select("id");
     setConfirmingId(null);
     if(error){
       alertGagalSimpan(error,`Konfirmasi diambil item ${itemId}`,{aksi:"mengonfirmasi barang sudah diambil",
         catatanKoneksi:"Status belum pasti (jawaban server tidak sampai) - daftar dimuat ulang. Kalau tombol masih ada, tekan lagi."});
-      fetchRiwayat(true);fetchHutang(true);
+      muatDiamRef.current.riwayat();muatDiamRef.current.hutang();
+      return;
+    }
+    if(!data||data.length===0){ // tidak ada baris yang berubah - sudah dikonfirmasi orang lain / item berubah
+      alert("Barang ini sudah dikonfirmasi diambil (mungkin oleh HP lain). Daftar dimuat ulang.");
+      muatDiamRef.current.riwayat();muatDiamRef.current.hutang();
       return;
     }
     setRiwayat(prev=>prev.map(r=>(r.items||[]).some((it:{id:number})=>it.id===itemId)?{...r,items:r.items.map((it:{id:number})=>it.id===itemId?{...it,...patch}:it)}:r));

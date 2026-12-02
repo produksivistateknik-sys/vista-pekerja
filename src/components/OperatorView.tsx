@@ -522,14 +522,17 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   // dilewati supaya angka yang baru diketik operator tidak tertimpa.
   // (2 Des 2026, "memuat terus") panel select * = ±330 KB utk 30 panel; saat HP dibuka lagi berulang (kunci layar) dimuat paling
   // sering sekali per 60 dtk - perubahan panel di antaranya tetap masuk lewat realtime 'realtime-panels-pekerja'.
+  // Penanda waktu diisi hanya setelah muat SUKSES; bila kanal panel sempat putus (event terlewat) jarak ini DILEWATI - simpanan
+  // operator menulis entri komponen dari panelsMap lokal, jadi data basi tidak boleh dipakai (insiden RAKIT 100% tertimpa).
   const JARAK_MIN_PANEL_SAAT_TAMPIL_MS=60000;
   const panelTerakhirDimuatRef=useRef(0);
+  const kanalPanelPutusRef=useRef(false);
   const refreshPanelsSilent=async()=>{
-    panelTerakhirDimuatRef.current=Date.now();
     const panelIds=[...new Set(renharRef.current.map((t:any)=>t.panel_id||t.panelId).filter(Boolean))];
     if(!panelIds.length)return;
     const{data,error}=await supabase.from("panels").select("*").in("id",panelIds as any);
     if(error){console.error("[refreshPanelsSilent] gagal muat ulang panel:",error);return;}
+    panelTerakhirDimuatRef.current=Date.now();kanalPanelPutusRef.current=false;
     const adaTunda=(id:number)=>Object.keys(qtyWriteTimers.current||{}).some(k=>k.startsWith(id+"_")&&qtyWriteTimers.current[k]);
     setPanelsMap(prev=>{
       const next={...prev};
@@ -663,7 +666,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     const onVisible=()=>{
       if(document.visibilityState==="visible"){
         refreshTimerData();
-        if(Date.now()-panelTerakhirDimuatRef.current>=JARAK_MIN_PANEL_SAAT_TAMPIL_MS)refreshPanelsSilent();
+        if(kanalPanelPutusRef.current||Date.now()-panelTerakhirDimuatRef.current>=JARAK_MIN_PANEL_SAAT_TAMPIL_MS)refreshPanelsSilent();
       }
     };
     document.addEventListener("visibilitychange",onVisible);
@@ -689,7 +692,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
       const {data:panels}=await supabase.from("panels").select("*").in("id",panelIds as any);
       const map:Record<number,any>={};
       (panels??[]).forEach((p:any)=>{map[p.id]=p;});
-      setPanelsMap(map);panelTerakhirDimuatRef.current=Date.now(); // muat penuh juga dihitung (Tahap 3 jarak min)
+      setPanelsMap(map);panelTerakhirDimuatRef.current=Date.now();kanalPanelPutusRef.current=false; // muat penuh juga dihitung (Tahap 3 jarak min)
     } else {
       setPanelsMap({});
     }
@@ -767,6 +770,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // 100 nilai - fallback ke tanpa filter kalau kebetulan lebih (jarang terjadi, tugas 1
     // operator per hari biasanya jauh di bawah itu) drpd filter invalid/gagal subscribe.
     const filterClause=panelIds.length<=100?`id=in.(${panelIds.join(",")})`:undefined;
+    let dilepas=false;
     const channel=supabase.channel('realtime-panels-pekerja')
       .on('postgres_changes',filterClause?{event:'UPDATE',schema:'public',table:'panels',filter:filterClause}:{event:'UPDATE',schema:'public',table:'panels'},
         (payload:any)=>{
@@ -775,8 +779,10 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
           setPanelsMap(prev=>({...prev,[updated.id]:updated}));
         }
       )
-      .subscribe();
-    return()=>{supabase.removeChannel(channel);};
+      .subscribe((status:string)=>{ // (2 Des 2026) kanal putus -> muat ulang panel saat HP dibuka lagi tidak boleh dijeda
+        if(!dilepas&&status!=="SUBSCRIBED")kanalPanelPutusRef.current=true;
+      });
+    return()=>{dilepas=true;supabase.removeChannel(channel);};
   },[renhar]);
 
   const todayTasks=useMemo(()=>{
