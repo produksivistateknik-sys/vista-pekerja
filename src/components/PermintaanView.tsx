@@ -4,7 +4,8 @@ import { supabase } from "../lib/supabase";
 import { Lbl, Card, SectionCard, EmptyState, CardToggle, SearchableSelect } from "./ui/Primitives";
 import { DIVISI_CONFIG } from "../lib/panelTypes";
 import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
-import { ringkasAlasanGagal } from "../lib/koneksi";
+import { ringkasAlasanGagal, alertGagalSimpan } from "../lib/koneksi";
+import { buatJedaGabung, buatPenandaTulisanSendiri, namaKanalUnik, pantauStatusKanal, type PayloadRealtime } from "../lib/jedaGabung";
 import { penyebabTanpaRincian, sudahCukupUmurTanpaRincian } from "../lib/rekapPermintaanArsip";
 import { getLocalDateStr, rentangHariLokal } from "../lib/dateHelpers";
 import { BarisMerk } from "./MerkPermintaanTampil"; // (3 Des 2026) baris ringan bila merk diganti Gudang
@@ -100,6 +101,18 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   const[loadingRiwayat,setLoadingRiwayat]=useState(true);
   const[errRiwayat,setErrRiwayat]=useState<string|null>(null); // (18 Okt 2026) gagal baca -> spanduk, bukan kartu kosong diam-diam
   const[confirmingId,setConfirmingId]=useState<number|null>(null);
+  // (2 Des 2026, "memuat terus") tulisan HP ini sendiri (konfirmasi diambil, tanda dibaca) - event realtime-nya diabaikan,
+  // tampilan sudah diperbarui di tempat. Event lain digabung per semburan (lib/jedaGabung).
+  const tulisanSendiri=useRef(buatPenandaTulisanSendiri("permintaan_item")).current;
+  // Tanda dibaca: hanya event yang isinya sama dgn baris lokal (status/qty/diambil tidak berubah) yang dianggap tulisan sendiri.
+  type BarisDibaca={id:number;status?:string;qty?:number|string;sudah_diambil?:boolean|null};
+  const cocokTandaDibaca=(lokal:Map<number,BarisDibaca>)=>(id:number,baru:Record<string,unknown>)=>{
+    const l=lokal.get(id);
+    return !!l&&baru.dilihat_operator===true&&baru.status===l.status&&Number(baru.qty)===Number(l.qty)&&!!baru.sudah_diambil===!!l.sudah_diambil;
+  };
+  const sudahDikirimDibacaRef=useRef<Set<number>>(new Set()); // tanda dibaca yang sudah dikirim - tidak dikirim ulang
+  const muatDiamRef=useRef<{riwayat:()=>void;hutang:()=>void}>({riwayat:()=>{},hutang:()=>{}}); // tab/tanggal TERKINI
+  const riwayatSeqRef=useRef(0); // hanya hasil muat TERBARU yang dipakai (muat diam-diam bisa tumpang tindih)
   // Filter tanggal per hari (REVISI 2 Sep 2026, pola sama persis kayak RiwayatGudangTab.tsx sisi
   // Gudang) - Riwayat Permintaan operator dulu cuma nampilin 30 terakhir tanpa filter waktu.
   const[tanggal,setTanggal]=useState(getLocalDateStr());
@@ -130,19 +143,24 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   const[gudangLocked,setGudangLocked]=useState(false);
   useEffect(()=>{
     const fetchLock=async()=>{
-      const{data}=await supabase.from("gudang_lock_status").select("is_locked").eq("id",1).single();
+      const{data,error}=await supabase.from("gudang_lock_status").select("is_locked").eq("id",1).single();
+      if(error){console.error("[PermintaanView] gagal baca status kunci Gudang (status lama dipertahankan):",error);return;}
       setGudangLocked(data?.is_locked??false);
     };
     fetchLock();
-    const ch=supabase.channel("realtime-permintaan-lock-status")
+    const pantau=pantauStatusKanal(fetchLock); // (2 Des 2026) tersambung ulang -> baca ulang status kunci
+    const ch=supabase.channel(namaKanalUnik("realtime-permintaan-lock-status"))
       .on("postgres_changes",{event:"*",schema:"public",table:"gudang_lock_status"},fetchLock)
-      .subscribe();
-    return()=>{supabase.removeChannel(ch);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();supabase.removeChannel(ch);};
   },[]);
 
   useEffect(()=>{
     supabase.from("work_orders").select("id,wo,proyek").eq("is_archived",false).order("created_at",{ascending:false})
-      .then(({data})=>setWoList(data??[]));
+      .then(({data,error})=>{
+        if(error){console.error("[PermintaanView] gagal muat daftar WO:",error);alert("Gagal memuat daftar WO - periksa sinyal lalu buka ulang menu ini.\n"+(error.message||error));return;}
+        setWoList(data??[]);
+      });
   },[]);
 
   useEffect(()=>{
@@ -165,7 +183,10 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     setItems([emptyItem()]);
     if(selectedWoId){
       supabase.from("panels").select("id,no_pnl,nama,tipe,wo_id,checklist").eq("wo_id",selectedWoId).is("deleted_at",null)
-        .order("no_pnl",{ascending:true}).then(({data})=>setPanelList(data??[]));
+        .order("no_pnl",{ascending:true}).then(({data,error})=>{
+          if(error){console.error("[PermintaanView] gagal muat daftar panel:",error);alert("Gagal memuat daftar panel WO ini - periksa sinyal lalu pilih WO lagi.\n"+(error.message||error));return;}
+          setPanelList(data??[]);
+        });
     } else {
       setPanelList([]);
     }
@@ -181,9 +202,17 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // "Aktif" = masih pending (belum diproses Gudang), baru berubah status dan belum dilihat, ATAU
   // (BBMB) sudah disiapkan tapi belum dikonfirmasi diambil - dipakai buat ngurutin (yang butuh
   // perhatian naik ke atas) DAN nentuin mana yang ditandai "sudah dibaca" begitu list ini tampil.
-  const fetchRiwayat=async()=>{
+  // Urutan riwayat: kartu yang masih butuh perhatian di atas, lalu terbaru (dipakai saat muat & setelah konfirmasi di tempat).
+  const urutkanRiwayat=<T extends {items?:{status?:string;dilihat_operator?:boolean;sudah_diambil?:boolean}[];created_at?:string}>(rows:T[]):T[]=>{
+    const isAktif=(p:T)=>(p.items||[]).some(it=>it.status==="pending"||!it.dilihat_operator||(it.status==="submit"&&!it.sudah_diambil));
+    return [...rows].sort((a,b)=>{const diff=Number(isAktif(b))-Number(isAktif(a));return diff!==0?diff:(b.created_at||"").localeCompare(a.created_at||"");});
+  };
+  // diam=true (muat ulang karena realtime): "Memuat..." TIDAK ditampilkan, daftar lama tetap tampil sampai data baru siap.
+  const fetchRiwayat=async(diam=false)=>{
     if(jenisTab==="HUTANG")return; // Hutang punya fetch+state sendiri
-    setLoadingRiwayat(true);
+    const seq=++riwayatSeqRef.current;
+    const basi=()=>seq!==riwayatSeqRef.current;
+    if(!diam)setLoadingRiwayat(true);
     const{startIso,endIso}=rentangHariLokal(tanggal); // (18 Okt 2026) hari menurut jam HP (WIB), bukan UTC
     // (18 Okt 2026, audit K5) - dulu .limit(30) tanpa cek error & item tanpa paginasi: gagal baca = kartu
     // kosong tanpa pesan, permintaan ke-31 dst di hari itu tersembunyi. Sekarang semua permintaan hari itu
@@ -205,25 +234,29 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
         .in("permintaan_id",bagian).eq("is_hutang",false).order("id").range(from,to));
       const map:Record<number,any[]>={};
       (itemRows||[]).forEach((it:any)=>{(map[it.permintaan_id]=map[it.permintaan_id]||[]).push(it);});
+      if(basi())return;
       const merged=perms.map((p:any)=>({...p,items:map[p.id]||[]}));
       // PENYATUAN PENUH (3 Sep 2026) - dulu gate jenisTab==="BBMB" di kondisi terakhir (BBMU
       // dikecualikan dari "masih aktif nunggu diambil"). Sekarang BBMU juga punya tahap
       // pengambilan fisik sama seperti BBMB, jadi kondisinya berlaku buat keduanya.
-      const isAktif=(p:any)=>(p.items||[]).some((it:any)=>
-        it.status==="pending"||!it.dilihat_operator||(it.status==="submit"&&!it.sudah_diambil));
-      merged.sort((a:any,b:any)=>{
-        const diff=Number(isAktif(b))-Number(isAktif(a));
-        return diff!==0?diff:(b.created_at||"").localeCompare(a.created_at||"");
-      });
-      setRiwayat(merged);
-      const unreadIds=(itemRows||[]).filter((it:any)=>it.status!=="pending"&&!it.dilihat_operator).map((it:any)=>it.id);
-      if(unreadIds.length>0)supabase.from("permintaan_item").update({dilihat_operator:true}).in("id",unreadIds)
-        .then(({error})=>{if(error)console.error("[PermintaanView] gagal tandai sudah dilihat:",error);});
+      setRiwayat(urutkanRiwayat(merged));
+      const unreadRows:BarisDibaca[]=(itemRows||[]).filter(it=>it.status!=="pending"&&!it.dilihat_operator&&!sudahDikirimDibacaRef.current.has(it.id));
+      const unreadIds=unreadRows.map(it=>it.id);
+      // (2 Des 2026) hanya baris yang MASIH belum dibaca di server (.eq dilihat_operator false) - tidak menulis ulang yang sudah
+      // ditandai HP lain; event dari tulisan ini sendiri diabaikan (tulisanSendiri) supaya tidak memicu muat ulang lagi.
+      if(unreadIds.length>0){
+        unreadIds.forEach(id=>sudahDikirimDibacaRef.current.add(id));
+        tulisanSendiri.tandai(unreadIds,cocokTandaDibaca(new Map(unreadRows.map(it=>[it.id,it]))));
+        supabase.from("permintaan_item").update({dilihat_operator:true}).in("id",unreadIds).eq("dilihat_operator",false)
+          .then(({error})=>{if(error){unreadIds.forEach(id=>sudahDikirimDibacaRef.current.delete(id));console.error("[PermintaanView] gagal tandai sudah dilihat:",error);}});
+      }
     } else {
+      if(basi())return;
       setRiwayat([]);
     }
     setErrRiwayat(null);
     }catch(e:any){
+      if(basi())return;
       console.error("[PermintaanView] gagal memuat riwayat permintaan:",e);
       setErrRiwayat(ringkasAlasanGagal(e));
     }
@@ -232,11 +265,16 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
 
   useEffect(()=>{
     fetchRiwayat();
-    const ch=supabase.channel(`realtime-permintaan-${jenisTab}-${divisi}`)
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},()=>fetchRiwayat())
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},()=>fetchRiwayat())
-      .subscribe();
-    return()=>{supabase.removeChannel(ch);};
+    // (2 Des 2026) semburan event digabung jadi satu muat ulang diam-diam; event dari tulisan HP ini sendiri diabaikan.
+    const jeda=buatJedaGabung(()=>fetchRiwayat(true));
+    muatDiamRef.current.riwayat=()=>fetchRiwayat(true);
+    const pantau=pantauStatusKanal(()=>jeda.panggil()); // tersambung ULANG / setelah gagal -> muat diam
+    const saatEvent=(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();};
+    const ch=supabase.channel(namaKanalUnik(`realtime-permintaan-${jenisTab}-${divisi}`)) // nama unik: lihat lib/jedaGabung
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},saatEvent)
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},saatEvent)
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[jenisTab,divisi,tanggal]);
 
@@ -262,8 +300,11 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   const[loadingHutang,setLoadingHutang]=useState(true);
   const[errHutang,setErrHutang]=useState<string|null>(null);
   const[hutangCount,setHutangCount]=useState(0);
-  const fetchHutang=async()=>{
-    setLoadingHutang(true);
+  const hutangSeqRef=useRef(0);
+  const fetchHutang=async(diam=false)=>{
+    const seq=++hutangSeqRef.current;
+    const basi=()=>seq!==hutangSeqRef.current;
+    if(!diam)setLoadingHutang(true);
     // Pola sama fetchRiwayat di atas - fetch permintaan (filter divisi) dulu, baru item-nya,
     // gabung manual di JS - bukan embedded-filter PostgREST yang belum pernah dipakai di proyek
     // ini, biar konsisten & gak spekulatif soal versi PostgREST yang dukung sintaks itu.
@@ -277,21 +318,26 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     // (18 Okt 2026) urut stabil + item per potongan 200 id (daftar id divisi terus tumbuh sejak reset bulanan
     // dihentikan 17 Okt) + error -> spanduk, bukan loading menggantung.
     try{
-    const perms=await fetchAllPaged((from,to)=>supabase.from("permintaan").select("*").eq("divisi",divisi).order("id").range(from,to));
+    // (2 Des 2026) hanya kolom yang dipakai kartu Hutang (dulu select * = ±186 KB utk divisi terbesar, tiap event).
+    const perms=await fetchAllPaged((from,to)=>supabase.from("permintaan").select("id,proyek,panel_nama,wo_number,operator_nama,created_at").eq("divisi",divisi).order("id").range(from,to));
+    if(basi())return;
     if(perms.length===0){setHutangList([]);setHutangCount(0);setErrHutang(null);setLoadingHutang(false);return;}
     const permMap:Record<number,any>={};
     perms.forEach((p:any)=>{permMap[p.id]=p;});
     // order by id (bukan updated_at) - row hutang BARU (belum pernah diproses lagi) punya
     // updated_at NULL, bakal nyasar ke bawah list padahal itu yang paling perlu diperhatikan.
     // id selalu terisi & mencerminkan urutan pembuatan akurat, gak ada masalah null-ordering.
-    const items=await bacaSemuaPerPotongan(perms.map((p:any)=>p.id),(bagian,from,to)=>supabase.from("permintaan_item").select("*")
+    const items=await bacaSemuaPerPotongan(perms.map((p:any)=>p.id),(bagian,from,to)=>supabase.from("permintaan_item")
+      .select("id,permintaan_id,nama_komponen,qty,qty_diminta_awal,satuan,status,sudah_diambil,diambil_at,diambil_oleh,catatan_reject,updated_at,dilihat_operator")
       .in("permintaan_id",bagian).eq("is_hutang",true).order("id",{ascending:false}).range(from,to));
+    if(basi())return;
     items.sort((a:any,b:any)=>b.id-a.id); // urutan id menurun berlaku per potongan -> diurut ulang gabungannya
     const merged=items.map((it:any)=>({...it,perm:permMap[it.permintaan_id]})).filter((it:any)=>it.perm);
     setHutangList(merged);
     setHutangCount(merged.filter((it:any)=>it.status==="pending").length);
     setErrHutang(null);
     }catch(e:any){
+      if(basi())return;
       console.error("[PermintaanView] gagal memuat hutang:",e);
       setErrHutang(ringkasAlasanGagal(e));
     }
@@ -299,10 +345,13 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   };
   useEffect(()=>{
     fetchHutang();
-    const ch=supabase.channel(`realtime-permintaan-hutang-${divisi}`)
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},fetchHutang)
-      .subscribe();
-    return()=>{supabase.removeChannel(ch);};
+    const jeda=buatJedaGabung(()=>fetchHutang(true)); // (2 Des 2026) semburan digabung, muat ulang diam-diam
+    muatDiamRef.current.hutang=()=>fetchHutang(true);
+    const pantau=pantauStatusKanal(()=>jeda.panggil());
+    const ch=supabase.channel(namaKanalUnik(`realtime-permintaan-hutang-${divisi}`))
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();})
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[divisi]);
 
@@ -315,8 +364,14 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // sama persis fetchRiwayat buat BBMB/BBMU di atas.
   useEffect(()=>{
     if(jenisTab!=="HUTANG")return;
-    const unreadIds=hutangList.filter((it:any)=>it.status!=="pending"&&!it.dilihat_operator).map((it:any)=>it.id);
-    if(unreadIds.length>0)supabase.from("permintaan_item").update({dilihat_operator:true}).in("id",unreadIds).then(()=>{});
+    const unreadRows:BarisDibaca[]=hutangList.filter(it=>it.status!=="pending"&&!it.dilihat_operator&&!sudahDikirimDibacaRef.current.has(it.id));
+    const unreadIds=unreadRows.map(it=>it.id);
+    if(unreadIds.length>0){ // (2 Des 2026) hanya yang masih belum dibaca & belum dikirim; event tulisan sendiri diabaikan; galat dicatat
+      unreadIds.forEach(id=>sudahDikirimDibacaRef.current.add(id));
+      tulisanSendiri.tandai(unreadIds,cocokTandaDibaca(new Map(unreadRows.map(it=>[it.id,it]))));
+      supabase.from("permintaan_item").update({dilihat_operator:true}).in("id",unreadIds).eq("dilihat_operator",false)
+        .then(({error})=>{if(error){unreadIds.forEach(id=>sudahDikirimDibacaRef.current.delete(id));console.error("[PermintaanView] gagal tandai hutang sudah dilihat:",error);}});
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[jenisTab,hutangList]);
 
@@ -329,14 +384,29 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // mengonfirmasi (dicatat di diambil_oleh), gak harus operator yang sama dengan operator_nama
   // permintaan aslinya. Berlaku BBMB & BBMU (PENYATUAN PENUH 3 Sep 2026 - dulu BBMB saja), dan
   // Hutang (5 Sep 2026, item Hutang yang udah Sudah Siap tetap butuh konfirmasi ambil fisik).
+  // (2 Des 2026, "memuat terus") tampilan diperbarui DI TEMPAT (tanpa muat ulang daftar), galat dicek (dulu diam), event
+  // realtime dari tulisan ini diabaikan. Gagal -> pesan + daftar dimuat ulang diam-diam (kembali ke keadaan server).
   const konfirmasiDiambil=async(itemId:number)=>{
+    if(confirmingId!==null)return;
     setConfirmingId(itemId);
-    await supabase.from("permintaan_item").update({
-      sudah_diambil:true,diambil_oleh:namaOperator,diambil_at:new Date().toISOString(),
-    }).eq("id",itemId);
+    const patch={sudah_diambil:true,diambil_oleh:namaOperator,diambil_at:new Date().toISOString()};
+    tulisanSendiri.tandai([itemId],(_id,baru)=>baru.sudah_diambil===true&&baru.diambil_oleh===patch.diambil_oleh&&baru.diambil_at!=null);
+    // .eq sudah_diambil false: tidak menimpa konfirmasi orang lain (diambil_oleh/diambil_at pertama tetap)
+    const{data,error}=await supabase.from("permintaan_item").update(patch).eq("id",itemId).eq("sudah_diambil",false).select("id");
     setConfirmingId(null);
-    fetchRiwayat();
-    fetchHutang();
+    if(error){
+      alertGagalSimpan(error,`Konfirmasi diambil item ${itemId}`,{aksi:"mengonfirmasi barang sudah diambil",
+        catatanKoneksi:"Status belum pasti (jawaban server tidak sampai) - daftar dimuat ulang. Kalau tombol masih ada, tekan lagi."});
+      muatDiamRef.current.riwayat();muatDiamRef.current.hutang();
+      return;
+    }
+    if(!data||data.length===0){ // tidak ada baris yang berubah - sudah dikonfirmasi orang lain / item berubah
+      alert("Barang ini sudah dikonfirmasi diambil (mungkin oleh HP lain). Daftar dimuat ulang.");
+      muatDiamRef.current.riwayat();muatDiamRef.current.hutang();
+      return;
+    }
+    setRiwayat(prev=>urutkanRiwayat(prev.map(r=>(r.items||[]).some((it:{id:number})=>it.id===itemId)?{...r,items:r.items.map((it:{id:number})=>it.id===itemId?{...it,...patch}:it)}:r)));
+    setHutangList(prev=>prev.map(it=>it.id===itemId?{...it,...patch}:it));
   };
 
   const updateItem=(idx:number,patch:Partial<ItemRow>)=>{

@@ -8,6 +8,7 @@ import { DIVISI_CONFIG } from "./lib/panelTypes";
 import { BerandaOperator, HeaderOperator } from "./components/BerandaOperator";
 import { BannerPengingat, LaciPengingat } from "./components/PengingatWiring";
 import { usePengingatWiring } from "./lib/usePengingatWiring";
+import { buatJedaGabung, namaKanalUnik, pantauStatusKanal } from "./lib/jedaGabung";
 import type { KartuPengingat } from "./lib/pengingatWiring";
 import { GCss } from "./lib/globalCss";
 import { WARNA } from "./lib/warnaTema";
@@ -370,14 +371,16 @@ export default function App(){
   useEffect(()=>{
     if(!user||user.divisi==="gudang")return;
     let cancelled=false;
+    let seqNotif=0; // (2 Des 2026) hanya hasil muat TERBARU yang dipakai (muat paksa 5 dtk bisa tumpang tindih)
     const fetchNotifCount=async()=>{
+      const seq=++seqNotif;
       // (18 Okt 2026, audit K5) error dicek - gagal baca = angka badge LAMA dipertahankan (bukan jadi 0
       // diam-diam), item lewat helper bersama: urut stabil + per potongan 200 id.
       const{data:perms,error:permErr}=await supabase.from("permintaan").select("id,dilihat_operator,jenis,created_at")
         .eq("divisi",user.divisi)
         .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100);
       if(permErr){console.error("[notif permintaan] gagal baca permintaan:",permErr);return;}
-      if(!perms||perms.length===0){if(!cancelled){setNotifCount(0);setNotifTargets([]);}return;}
+      if(!perms||perms.length===0){if(!cancelled&&seq===seqNotif){setNotifCount(0);setNotifTargets([]);}return;}
       const permIds=perms.map((p:any)=>p.id);
       const permMap:Record<number,any>={};
       perms.forEach((p:any)=>{permMap[p.id]=p;});
@@ -400,17 +403,21 @@ export default function App(){
       // dikonfirmasi di dalamnya (item-nya render di tab Hutang, bukan di card yang di-highlight).
       const needsAttention=items.filter((it:any)=>!it.is_hutang&&(!it.dilihat_operator||(it.status==="submit"&&!it.sudah_diambil)));
       const targetIds=[...new Set(needsAttention.map((it:any)=>it.permintaan_id))];
-      if(!cancelled){
+      if(!cancelled&&seq===seqNotif){
         setNotifCount(targetIds.length);
         setNotifTargets(targetIds.map(id=>({id,jenis:permMap[id]?.jenis,tanggal:tanggalLokalDari(permMap[id]?.created_at) /* (18 Okt 2026) sama dgn filter Riwayat (WIB) */})));
       }
     };
     fetchNotifCount();
-    const ch=supabase.channel("realtime-operator-notif-"+user.id)
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},fetchNotifCount)
-      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},fetchNotifCount)
-      .subscribe();
-    return()=>{cancelled=true;supabase.removeChannel(ch);};
+    // (2 Des 2026, "memuat terus") event permintaan seluruh pabrik digabung per semburan (lib/jedaGabung) - dulu tiap event
+    // langsung 2 query di SETIAP HP. Isi lencana & daftar target navigasi tidak berubah.
+    const jeda=buatJedaGabung(fetchNotifCount);
+    const pantau=pantauStatusKanal(()=>jeda.panggil()); // tersambung ULANG / setelah gagal -> muat ulang
+    const ch=supabase.channel(namaKanalUnik("realtime-operator-notif-"+user.id)) // nama unik: lihat lib/jedaGabung
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},()=>jeda.panggil())
+      .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},()=>jeda.panggil())
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{cancelled=true;pantau.lepas();jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.id,user?.divisi]);
 

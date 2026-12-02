@@ -5,6 +5,7 @@ import { bacaSemuaHalaman } from "../lib/bacaSemua";
 import { PANEL_TYPES, PCT_STEPS, QTY_DIVISI, PROSES_COLOR, PRIORITAS_COLOR, DIVISI_CONFIG, QC_ITEMS, BUSBAR_KOMPONEN_VALID } from "../lib/panelTypes";
 import { getLocalDateStr, TODAY, addDays, fmtDate, fmtShort } from "../lib/dateHelpers";
 import { withRetry, alertGagalSimpan, klasifikasiErrorSimpan, ringkasAlasanGagal, type RefSimpan } from "../lib/koneksi";
+import { namaKanalUnik, pantauStatusKanal } from "../lib/jedaGabung";
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 import { hariKerjaWib } from "../lib/tanggalWib";
@@ -520,11 +521,19 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   // ulang. Sekarang tiap aplikasi balik aktif, data panel tugas hari ini dimuat ulang diam-diam (tanpa
   // spinner). Panel yang masih punya ketikan unit BELUM terkirim (antrian debounce qtyWriteTimers)
   // dilewati supaya angka yang baru diketik operator tidak tertimpa.
+  // (2 Des 2026, "memuat terus") panel select * = ±330 KB utk 30 panel; saat HP dibuka lagi berulang (kunci layar) dimuat paling
+  // sering sekali per 60 dtk - perubahan panel di antaranya tetap masuk lewat realtime 'realtime-panels-pekerja'.
+  // Penanda waktu diisi hanya setelah muat SUKSES; bila kanal panel sempat putus (event terlewat) jarak ini DILEWATI - simpanan
+  // operator menulis entri komponen dari panelsMap lokal, jadi data basi tidak boleh dipakai (insiden RAKIT 100% tertimpa).
+  const JARAK_MIN_PANEL_SAAT_TAMPIL_MS=60000;
+  const panelTerakhirDimuatRef=useRef(0);
+  const kanalPanelPutusRef=useRef(false);
   const refreshPanelsSilent=async()=>{
     const panelIds=[...new Set(renharRef.current.map((t:any)=>t.panel_id||t.panelId).filter(Boolean))];
     if(!panelIds.length)return;
     const{data,error}=await supabase.from("panels").select("*").in("id",panelIds as any);
     if(error){console.error("[refreshPanelsSilent] gagal muat ulang panel:",error);return;}
+    panelTerakhirDimuatRef.current=Date.now();kanalPanelPutusRef.current=false;
     const adaTunda=(id:number)=>Object.keys(qtyWriteTimers.current||{}).some(k=>k.startsWith(id+"_")&&qtyWriteTimers.current[k]);
     setPanelsMap(prev=>{
       const next={...prev};
@@ -600,7 +609,9 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // load semua pekerja untuk kolom OPERATOR
     // BUG FIX (23 Sep 2026) - sama kelas bug dgn Login.tsx (dulu gak filter deleted_at) - pekerja
     // yang udah di-soft-delete masih bisa ke-assign ke tugas baru lewat picker OPERATOR ini.
-    supabase.from("pekerja").select("id,nama,divisi").is("deleted_at",null).then(({data})=>setPekerjaList(data??[]));
+    bacaSemuaHalaman((dari,sampai)=>supabase.from("pekerja").select("id,nama,divisi").is("deleted_at",null).order("id").range(dari,sampai))
+      .then(data=>setPekerjaList(data))
+      .catch(error=>{console.error("[OperatorView] gagal muat daftar pekerja (daftar lama dipertahankan):",error);laporError("supabase_error",error,{aksi:"muat daftar pekerja"});});
     refreshTimerData();
 
     const renharChannel=supabase.channel("realtime-renhar-pekerja")
@@ -618,7 +629,9 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
         // dulu tiap klik Mulai/Pilih Operator kerasa kayak "restart" penuh di HP operator.
         if(payload.eventType==="DELETE"){
           const oldRow=payload.old;
-          if(oldRow?.id)setRenhar(prev=>prev.filter((t:any)=>t.id!==oldRow.id));
+          // (2 Des 2026, "memuat terus") id yang BUKAN milik daftar ini (divisi/tanggal lain - event renhar tanpa filter) -> state
+          // tetap sama (referensi sama), jadi tidak ada render ulang & kanal realtime panel tidak dilepas-pasang tiap Tarik.
+          if(oldRow?.id)setRenhar(prev=>prev.some(t=>t.id===oldRow.id)?prev.filter((t:any)=>t.id!==oldRow.id):prev);
           return;
         }
         const row=payload.new;
@@ -654,7 +667,10 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // nge-trigger refetch. refreshTimerData() silent (gak ada spinner/loadingData), jadi aman
     // dipanggil tiap kali tab balik aktif tanpa bikin UI kedip-kedip kayak loadData() penuh.
     const onVisible=()=>{
-      if(document.visibilityState==="visible"){refreshTimerData();refreshPanelsSilent();}
+      if(document.visibilityState==="visible"){
+        refreshTimerData();
+        if(kanalPanelPutusRef.current||Date.now()-panelTerakhirDimuatRef.current>=JARAK_MIN_PANEL_SAAT_TAMPIL_MS)refreshPanelsSilent();
+      }
     };
     document.addEventListener("visibilitychange",onVisible);
     return()=>{
@@ -676,10 +692,15 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // ambil panels
     const panelIds=[...new Set(tasks.map((t:any)=>t.panel_id||t.panelId).filter(Boolean))];
     if(panelIds.length>0){
-      const {data:panels}=await supabase.from("panels").select("*").in("id",panelIds as any);
-      const map:Record<number,any>={};
-      (panels??[]).forEach((p:any)=>{map[p.id]=p;});
-      setPanelsMap(map);
+      const {data:panels,error:panelErr}=await supabase.from("panels").select("*").in("id",panelIds as any);
+      if(panelErr){ // (2 Des 2026) dulu diam -> progres tampil kosong; sekarang data panel lama dipertahankan + pesan
+        console.error("[loadData] gagal muat panel:",panelErr);laporError("supabase_error",panelErr,{aksi:"muat panel tugas"});
+        alert("Gagal memuat data panel - progres mungkin belum terbaru. Periksa sinyal lalu tarik untuk muat ulang.\n("+(panelErr.message||panelErr)+")");
+      } else {
+        const map:Record<number,any>={};
+        (panels??[]).forEach((p:any)=>{map[p.id]=p;});
+        setPanelsMap(map);panelTerakhirDimuatRef.current=Date.now();kanalPanelPutusRef.current=false; // muat penuh juga dihitung (Tahap 3 jarak min)
+      }
     } else {
       setPanelsMap({});
     }
@@ -687,10 +708,13 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // ambil target tanggal WO untuk hitung urgensi/deadline
     const woIds=[...new Set(tasks.map((t:any)=>t.wo_id||t.woId).filter(Boolean))];
     if(woIds.length>0){
-      const{data:wos}=await supabase.from("work_orders").select("id,target").in("id",woIds as any);
+      const{data:wos,error:woErr}=await supabase.from("work_orders").select("id,target").in("id",woIds as any);
+      if(woErr){console.error("[loadData] gagal muat target WO (urgensi memakai data lama):",woErr);laporError("supabase_error",woErr,{aksi:"muat target WO tugas"});}
+      else{
       const targetMap:Record<number,string>={};
       (wos??[]).forEach((w:any)=>{targetMap[w.id]=w.target;});
       setWoTargetMap(targetMap);
+      }
     } else {
       setWoTargetMap({});
     }
@@ -757,7 +781,12 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // 100 nilai - fallback ke tanpa filter kalau kebetulan lebih (jarang terjadi, tugas 1
     // operator per hari biasanya jauh di bawah itu) drpd filter invalid/gagal subscribe.
     const filterClause=panelIds.length<=100?`id=in.(${panelIds.join(",")})`:undefined;
-    const channel=supabase.channel('realtime-panels-pekerja')
+    // (2 Des 2026) nama kanal UNIK per pembuatan (kanal ini dibuat ulang tiap renhar berubah - nama sama = dapat kanal lama yang sedang
+    // keluar & mati diam-diam, lihat lib/jedaGabung). Putus/gagal -> jarak 60 dtk saat HP dibuka dilewati; tersambung ulang -> muat panel.
+    const pantau=pantauStatusKanal(
+      ()=>{if(kanalPanelPutusRef.current)refreshPanelsSilent();},
+      ()=>{kanalPanelPutusRef.current=true;});
+    const channel=supabase.channel(namaKanalUnik('realtime-panels-pekerja'))
       .on('postgres_changes',filterClause?{event:'UPDATE',schema:'public',table:'panels',filter:filterClause}:{event:'UPDATE',schema:'public',table:'panels'},
         (payload:any)=>{
           const updated=payload.new;
@@ -765,8 +794,8 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
           setPanelsMap(prev=>({...prev,[updated.id]:updated}));
         }
       )
-      .subscribe();
-    return()=>{supabase.removeChannel(channel);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();supabase.removeChannel(channel);};
   },[renhar]);
 
   const todayTasks=useMemo(()=>{
