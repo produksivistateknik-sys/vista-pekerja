@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
 import { WARNA } from "../lib/warnaTema";
 import { supabase } from "../lib/supabase";
-import { gabungDenganArsip, muatItemRekap, muatPermintaanTanpaRincian, type WoRekap, type PermintaanTanpaRincian } from "../lib/rekapPermintaanArsip";
-import { muatKoreksiDisetujui, teksTandaKoreksi, qtyEfektif, type KoreksiPermintaan } from "../lib/koreksiPermintaan";
+import { gabungDenganArsip, muatItemRekap, muatPermintaanTanpaRincian, kelompokRekapPerMerk, type WoRekap, type PermintaanTanpaRincian, type ItemRekap } from "../lib/rekapPermintaanArsip";
+import { LABEL_MERK_DIGANTI, TEKS_MERK_KOSONG } from "../lib/merkPermintaan";
+import { muatKoreksiDisetujui, teksTandaKoreksi, type KoreksiPermintaan } from "../lib/koreksiPermintaan";
 import { halamanCetakBerkop } from "../lib/kopSuratKonfig";
 import { asetKopHtml } from "../lib/kopSuratAsetUrl";
 import { EmptyState } from "./ui/Primitives";
@@ -54,7 +55,7 @@ export function RekapPermintaanTab(){
   const[rekapLoading,setRekapLoading]=useState(false);
   // (22 Okt 2026) koreksi qty disetujui per item (lib/koreksiPermintaan) - utk tanda "✎ dikoreksi"; angka tidak berubah
   const[koreksiPeta,setKoreksiPeta]=useState<Record<number,KoreksiPermintaan[]>>({});
-  const[rawItems,setRawItems]=useState<{id:number,komponen_master_id:number|null,nama_komponen:string,satuan_dipilih:string|null,satuan:string|null,qty:number,panel_id:number,divisi:string|null}[]>([]);
+  const[rawItems,setRawItems]=useState<ItemRekap[]>([]);
 
   useEffect(()=>{
     const fetchWo=async()=>{
@@ -125,27 +126,22 @@ export function RekapPermintaanTab(){
 
   // Agregasi SUM per divisi+komponen_master_id+satuan (SAMA PERSIS rekapRowsFull vista-teknik) -
   // divisi ikut jadi key grouping, item sama yang diminta 2 divisi beda tetap 2 baris terpisah.
+  // (3 Des 2026) dipecah per MERK YANG DIKELUARKAN - fungsi bersama kelompokRekapPerMerk (lib/rekapPermintaanArsip, salinan identik
+  // vista-teknik Rekap per Panel). Total qty tidak berubah, hanya dipecah per merk.
   const rowsFull=useMemo(()=>{
     const rows=scopePanelId?rawItems.filter(it=>it.panel_id===scopePanelId):rawItems;
-    const groups:Record<string,{nama:string,satuan:string,totalQty:number,divisi:string,ids:number[]}>={};
-    rows.forEach(it=>{
-      const satuan=it.satuan_dipilih||it.satuan||"-";
-      const divisi=it.divisi||"-";
-      const key=`${divisi}|${it.komponen_master_id??"x"}|${satuan}`;
-      if(!groups[key])groups[key]={nama:it.nama_komponen,satuan,totalQty:0,divisi,ids:[]};
-      groups[key].totalQty+=qtyEfektif(it); // qty efektif = hasil koreksi terakhir (lib/koreksiPermintaan)
-      groups[key].ids.push(it.id);
-    });
-    return Object.entries(groups).map(([key,v])=>({key,...v,koreksi:teksTandaKoreksi(v.ids,koreksiPeta,v.satuan)})).sort((a,b)=>a.nama.localeCompare(b.nama));
+    return kelompokRekapPerMerk(rows).map(v=>({...v,koreksi:teksTandaKoreksi(v.ids,koreksiPeta,v.satuan)}));
   },[rawItems,scopePanelId,koreksiPeta]);
 
   const rowsDisplayed=useMemo(()=>{
     const q=search.trim().toLowerCase();
     if(!q)return rowsFull;
-    return rowsFull.filter(r=>r.nama.toLowerCase().includes(q));
+    return rowsFull.filter(r=>[r.nama,r.merk,...r.merkDimintaDiganti].some(v=>(v||"").toLowerCase().includes(q)));
   },[rowsFull,search]);
 
-  // Print - SAMA PERSIS openPrintWindow vista-teknik (window baru isi HTML mandiri + 3 kolom tanda
+  // Print - isi kolom & kunci baris SAMA dgn openPrintWindow vista-teknik (fungsi bersama kelompokRekapPerMerk); (3 Des 2026) admin
+  // kini berkelompok per divisi + pilihan "Sertakan rincian" - Rekap Gudang sengaja ringkas (tanpa rincian/accordion).
+  // Dulu: SAMA PERSIS openPrintWindow vista-teknik (window baru isi HTML mandiri + 3 kolom tanda
   // tangan), biar dokumen yang dicetak dari sini identik dengan yang dicetak admin/planner di vista-teknik.
   // KOP SURAT RESMI (7 Okt 2026): kop penuh di halaman 1, kop ringkas di halaman lanjutan - lib/kopSuratKonfig.ts
   // (SALINAN IDENTIK dari vista-teknik, cek dgn `npm run cek:kop`). Isi dokumen TIDAK berubah.
@@ -165,11 +161,11 @@ export function RekapPermintaanTab(){
     <div><b>Tanggal cetak</b>: ${escapeHtml(fmtDateTime(new Date().toISOString()))}</div>
   </div>
   <table class="rekap">
-    <thead><tr><th>Divisi</th><th>Nama Item</th><th class="num">Total Qty</th><th class="center">Satuan</th></tr></thead>
+    <thead><tr><th>Divisi</th><th>Nama Item</th><th>Merk</th><th class="num">Total Qty</th><th class="center">Satuan</th></tr></thead>
     <tbody>
-      ${rows.map(r=>`<tr><td>${escapeHtml(DIVISI_LABEL[r.divisi]||r.divisi)}</td><td>${escapeHtml(r.nama)}${r.koreksi?` <span style="color:#b45309">✎ ${escapeHtml(r.koreksi)}</span>`:""}</td><td class="num">${escapeHtml(r.totalQty.toLocaleString("id-ID"))}</td><td class="center">${escapeHtml(r.satuan)}</td></tr>`).join("")}
+      ${rows.map(r=>`<tr><td>${escapeHtml(DIVISI_LABEL[r.divisi]||r.divisi)}</td><td>${escapeHtml(r.nama)}${r.koreksi?` <span style="color:#b45309">✎ ${escapeHtml(r.koreksi)}</span>`:""}</td><td>${escapeHtml(r.merk||TEKS_MERK_KOSONG)}${r.jumlahDiganti>0?` <span class="ganti">${escapeHtml(LABEL_MERK_DIGANTI)} (diminta <s>${escapeHtml(r.merkDimintaDiganti.join(", "))}</s>)</span>`:""}</td><td class="num">${escapeHtml(r.totalQty.toLocaleString("id-ID"))}</td><td class="center">${escapeHtml(r.satuan)}</td></tr>`).join("")}
     </tbody>
-    <tfoot><tr><td colspan="4">Total ${rows.length} jenis item</td></tr></tfoot>
+    <tfoot><tr><td colspan="5">Total ${rows.length} jenis item</td></tr></tfoot>
   </table>
   <div class="ttd-section">
     <div class="ttd-col"><div class="ttd-label">Dibuat oleh</div><div class="ttd-line"></div><div class="ttd-name">Nama: ______________</div></div>
@@ -205,6 +201,7 @@ export function RekapPermintaanTab(){
   .ttd-label { font-weight: 700; margin-bottom: 64px; }
   .ttd-line { border-top: 1px dashed #94a3b8; margin: 0 8px 6px; }
   .ttd-name { color: #64748b; font-size: 11px; }
+  table.rekap .ganti { display: inline-block; font-size: 10px; font-weight: 700; color: #9a3412; }
 </style>
 </head>
 <body>
@@ -327,11 +324,12 @@ ${kop.body}
       ):(
         <>
           <div style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,overflowX:"auto" as const}}>
-            <table style={{width:"100%",borderCollapse:"collapse" as const,fontSize:12.5,minWidth:480}}>
+            <table style={{width:"100%",borderCollapse:"collapse" as const,fontSize:12.5,minWidth:560}}>
               <thead>
                 <tr style={{background:"#f8fafc",borderBottom:"1.5px solid #e2e8f0"}}>
                   <th style={thS}>Divisi</th>
                   <th style={thS}>Nama Item</th>
+                  <th style={thS}>Merk</th>
                   <th style={{...thS,textAlign:"right" as const}}>Qty</th>
                   <th style={{...thS,textAlign:"center" as const}}>Satuan</th>
                 </tr>
@@ -341,6 +339,13 @@ ${kop.body}
                   <tr key={r.key} style={{borderBottom:ri<rowsDisplayed.length-1?"1px solid #f1f5f9":"none"}}>
                     <td style={{padding:"10px 12px",color:"#64748b",fontWeight:600,whiteSpace:"nowrap" as const}}>{DIVISI_LABEL[r.divisi]||r.divisi}</td>
                     <td style={{padding:"10px 12px",color:"#1e293b",fontWeight:600}}>{r.nama}{r.koreksi&&<span title={r.koreksi} style={{marginLeft:6,fontSize:10.5,fontWeight:700,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:10,padding:"1px 7px",whiteSpace:"nowrap" as const,cursor:"help"}}>✎ dikoreksi</span>}{r.koreksi&&<div style={{fontSize:10.5,fontWeight:500,color:"#b45309",marginTop:2}}>{r.koreksi}</div>}</td>
+                    <td style={{padding:"10px 12px",overflowWrap:"anywhere" as const}}>
+                      {r.merk?<b style={{fontWeight:800,color:WARNA.tinta}}>{r.merk}</b>:<span style={{color:WARNA.redup}}>{TEKS_MERK_KOSONG}</span>}
+                      {r.jumlahDiganti>0&&<span style={{display:"block",fontSize:12,color:"#9a3412",marginTop:2}}>
+                        <span style={{display:"inline-block",fontWeight:700,padding:"1px 6px",borderRadius:5,background:"#ffedd5"}}>{LABEL_MERK_DIGANTI}</span>{" "}
+                        diminta <s style={{color:WARNA.redup}}>{r.merkDimintaDiganti.join(", ")}</s>{r.jumlahDiganti<r.ids.length?` (${r.jumlahDiganti} dari ${r.ids.length} pengeluaran)`:""}
+                      </span>}
+                    </td>
                     <td style={{padding:"10px 12px",textAlign:"right" as const,fontWeight:700,color:"#1e293b"}}>{r.totalQty.toLocaleString("id-ID")}</td>
                     <td style={{padding:"10px 12px",textAlign:"center" as const,color:"#64748b"}}>{r.satuan}</td>
                   </tr>
@@ -348,7 +353,7 @@ ${kop.body}
               </tbody>
               <tfoot>
                 <tr>
-                  <td colSpan={4} style={{padding:"10px 12px",background:"#eff6ff",color:WARNA.aksenTeks,fontWeight:700,fontSize:11.5,borderTop:"2px solid #dbeafe"}}>
+                  <td colSpan={5} style={{padding:"10px 12px",background:"#eff6ff",color:WARNA.aksenTeks,fontWeight:700,fontSize:11.5,borderTop:"2px solid #dbeafe"}}>
                     Total {rowsDisplayed.length} jenis item{search?` (dari ${rowsFull.length} total)`:""}
                   </td>
                 </tr>
