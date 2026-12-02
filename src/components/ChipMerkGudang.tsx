@@ -3,50 +3,16 @@
 // barang bernama sama & kategori sama dari komponen_master (dimuat saat diketuk, disimpan per barang). Diganti -> chip kuning
 // "diganti dari X" + chip alasan wajib (✓ nonaktif sampai dipilih). Permintaan TANPA merk -> boleh pilih tanpa alasan (alasan otomatis
 // ALASAN_TANPA_MERK, tampil "Merk dipilih Gudang"). Server memeriksa ulang semua aturan (RPC proses_pemenuhan_permintaan 7 argumen).
-import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { WARNA } from "../lib/warnaTema";
 import {
-  merkTampil, merkSama, labelMerkGanti, MIN_ALASAN_MERK, MAKS_ALASAN_MERK, TEKS_MERK_KOSONG,
+  merkTampil, labelMerkGanti, MIN_ALASAN_MERK, MAKS_ALASAN_MERK, TEKS_MERK_KOSONG,
   merkBelumDipilih, LABEL_MERK_BELUM_DIPILIH, JUDUL_MERK_BELUM_DIPILIH,
 } from "../lib/merkPermintaan";
-import { alasanPilihan, type PilihanMerk, type ItemChipMerk } from "../lib/pilihanMerkGudang";
-
-type OpsiMerk = { id: number; merk: string };
-type BarisMaster = { id: number; nama: string | null; merk: string | null; kategori: string | null };
+import { alasanPilihan, muatOpsiMerk, type PilihanMerk, type ItemChipMerk, type OpsiMerk } from "../lib/pilihanMerkGudang";
 
 const LABEL_ALASAN = ["Stok merk diminta kosong", "Pengganti setara"];
-const escLike = (t: string) => t.replace(/[\\%_]/g, (c) => "\\" + c);
-
-// Opsi merk per barang (master asal + nama) - satu query per barang per sesi; gagal = tidak disimpan (dicoba lagi saat diketuk).
-const cacheOpsi = new Map<string, Promise<OpsiMerk[]>>();
-function muatOpsiMerk(item: ItemChipMerk): Promise<OpsiMerk[]> {
-  const nama = String(item.nama_komponen || "").trim();
-  const kunci = `${item.komponen_master_id ?? "x"}|${nama.toLowerCase()}`;
-  const ada = cacheOpsi.get(kunci);
-  if (ada) return ada;
-  const janji = (async () => {
-    if (!nama) return [];
-    let kategori: string | null = null;
-    if (item.komponen_master_id) {
-      const { data, error } = await supabase.from("komponen_master").select("kategori").eq("id", item.komponen_master_id).range(0, 0);
-      if (error) throw error;
-      kategori = (data as { kategori: string | null }[] | null)?.[0]?.kategori ?? null;
-    }
-    let q = supabase.from("komponen_master").select("id,nama,merk,kategori").ilike("nama", escLike(nama)).order("id").range(0, 199);
-    if (item.komponen_master_id) q = kategori == null ? q.is("kategori", null) : q.eq("kategori", kategori); // = server (is distinct from)
-    const { data, error } = await q;
-    if (error) throw error;
-    const diminta = merkTampil(item.merk), lihat = new Set<string>();
-    return ((data as BarisMaster[] | null) || [])
-      .filter(m => String(m.nama || "").trim().toLowerCase() === nama.toLowerCase() && m.id !== item.komponen_master_id && merkTampil(m.merk) && !merkSama(m.merk, diminta))
-      .filter(m => { const k = String(merkTampil(m.merk)).toLowerCase(); if (lihat.has(k)) return false; lihat.add(k); return true; })
-      .map(m => ({ id: Number(m.id), merk: String(merkTampil(m.merk)) }));
-  })();
-  cacheOpsi.set(kunci, janji);
-  janji.catch(() => cacheOpsi.delete(kunci));
-  return janji;
-}
 
 export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
   item: ItemChipMerk; pilihan: PilihanMerk | null | undefined; onUbah: (p: PilihanMerk | null) => void; disabled?: boolean;
@@ -54,6 +20,9 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
   const [buka, setBuka] = useState(false);
   const [opsi, setOpsi] = useState<OpsiMerk[] | null>(null);
   const [galat, setGalat] = useState("");
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const lembarRef = useRef<HTMLDivElement | null>(null);
+  const tutupLembar = () => { setBuka(false); setTimeout(() => chipRef.current?.focus(), 0); }; // fokus kembali ke chip
   const diminta = merkTampil(item.merk);
   const ganti = !!pilihan;
   const alasanWajib = ganti && !!diminta;
@@ -68,16 +37,24 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
     });
     return () => { batal = true; };
   }, [buka, opsi, item]);
-  useEffect(() => {
+  useEffect(() => { // Esc menutup; Tab berputar di dalam lembar (aria-modal)
     if (!buka) return;
-    const tutup = (e: KeyboardEvent) => { if (e.key === "Escape") setBuka(false); };
-    window.addEventListener("keydown", tutup);
-    return () => window.removeEventListener("keydown", tutup);
+    const tombol = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); tutupLembar(); return; }
+      if (e.key !== "Tab" || !lembarRef.current) return;
+      const f = Array.from(lembarRef.current.querySelectorAll<HTMLElement>("button:not([disabled]),input:not([disabled])"));
+      if (f.length === 0) return;
+      const pertama = f[0], akhir = f[f.length - 1], aktif = document.activeElement;
+      if (e.shiftKey && (aktif === pertama || !lembarRef.current.contains(aktif))) { e.preventDefault(); akhir.focus(); }
+      else if (!e.shiftKey && (aktif === akhir || !lembarRef.current.contains(aktif))) { e.preventDefault(); pertama.focus(); }
+    };
+    window.addEventListener("keydown", tombol);
+    return () => window.removeEventListener("keydown", tombol);
   }, [buka]);
 
   const pilihMerk = (o: OpsiMerk | null) => {
     onUbah(o ? { masterId: o.id, merk: o.merk, alasanJenis: pilihan?.alasanJenis ?? "", alasanLain: pilihan?.alasanLain ?? "" } : null);
-    setBuka(false);
+    tutupLembar();
   };
   const chipBtn = (aktif: boolean, kuning?: boolean) => ({
     minHeight: 40, padding: "6px 12px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
@@ -96,7 +73,7 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
   return (
     <span style={{ display: "block", whiteSpace: "normal", marginTop: 4 }}>
       <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-        <button type="button" disabled={disabled} onClick={() => { setGalat(""); setBuka(true); }} aria-haspopup="dialog"
+        <button ref={chipRef} type="button" disabled={disabled} onClick={() => { setGalat(""); setBuka(true); }} aria-haspopup="dialog" aria-expanded={buka}
           aria-label={`Merk yang dikeluarkan: ${(ganti ? pilihan!.merk : diminta) || "tanpa merk"}. Ketuk untuk memilih merk lain`}
           style={{ ...chipBtn(false, ganti), opacity: disabled ? 0.5 : 1 }}>
           {(ganti ? pilihan!.merk : diminta) || TEKS_MERK_KOSONG} <span aria-hidden="true">▾</span>
@@ -122,7 +99,7 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
       {alasanWajib && pilihan!.alasanJenis === "lain" && (
         <input value={pilihan!.alasanLain} onChange={(e) => onUbah({ ...pilihan!, alasanLain: e.target.value })} maxLength={MAKS_ALASAN_MERK}
           placeholder="Tulis alasan penggantian merk" aria-label="Alasan lain penggantian merk" disabled={disabled}
-          style={{ display: "block", width: "100%", marginTop: 6, padding: "9px 12px", borderRadius: 10, border: "1.5px solid #cbd5e1", fontSize: 16, color: "#0f172a", background: "#fff", fontFamily: "inherit", boxSizing: "border-box" }} />
+          style={{ display: "block", width: "100%", minHeight: 40, marginTop: 6, padding: "9px 12px", borderRadius: 10, border: "1.5px solid #cbd5e1", fontSize: 16, color: "#0f172a", background: "#fff", fontFamily: "inherit", boxSizing: "border-box" }} />
       )}
       {alasanWajib && !alasan && (
         <span aria-live="polite" style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#b91c1c", marginTop: 4 }}>
@@ -130,11 +107,11 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
         </span>
       )}
 
-      {buka && (
-        <div role="dialog" aria-modal="true" aria-label="Pilih merk yang dikeluarkan" onClick={() => setBuka(false)}
-          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 10000, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
-          <div onClick={(e) => e.stopPropagation()}
-            style={{ background: "#fff", width: "100%", maxWidth: 480, maxHeight: "75vh", overflowY: "auto", borderRadius: "16px 16px 0 0",
+      {buka && createPortal( // portal ke body: tidak terpengaruh overflow/transform leluhur baris
+        <div role="dialog" aria-modal="true" aria-label="Pilih merk yang dikeluarkan" onClick={tutupLembar}
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 10002, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+          <div ref={lembarRef} onClick={(e) => e.stopPropagation()}
+            style={{ background: "#fff", width: "100%", maxWidth: 480, maxHeight: "min(75vh, 75dvh)", overflowY: "auto", borderRadius: "16px 16px 0 0",
               padding: "14px 16px calc(16px + env(safe-area-inset-bottom))", boxSizing: "border-box", colorScheme: "light" }}>
             <div style={{ fontWeight: 800, fontSize: 15, color: "#1e293b" }}>Merk yang dikeluarkan</div>
             <div style={{ fontSize: 12.5, color: "#5a6a89", margin: "2px 0 12px", overflowWrap: "anywhere" }}>{item.nama_komponen}</div>
@@ -152,12 +129,13 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
               {opsi && opsi.length === 0 && <div style={{ fontSize: 13, color: "#5a6a89", padding: "6px 2px" }}>Tidak ada merk lain untuk barang ini di master.</div>}
               {galat && <div role="alert" style={{ fontSize: 13, color: "#b45309", padding: "6px 2px" }}>{galat}</div>}
             </div>
-            <button type="button" onClick={() => setBuka(false)}
+            <button type="button" onClick={tutupLembar}
               style={{ width: "100%", minHeight: 44, marginTop: 14, borderRadius: 10, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontWeight: 700, fontSize: 13.5, cursor: "pointer", fontFamily: "inherit" }}>
               Tutup
             </button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );

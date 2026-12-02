@@ -8,7 +8,7 @@ import { getLocalDateStr, rentangHariLokal, rentangBulanLokal, tanggalLokalDari 
 import { muatKoreksiDisetujui, rantaiKoreksi, koreksiOlehAdmin, type KoreksiPermintaan } from "../lib/koreksiPermintaan";
 import { BarisMerk } from "./MerkPermintaanTampil";
 import { ChipMerkGudang } from "./ChipMerkGudang";
-import { pilihanSah, gantiDariPilihan, type GantiMerk, type PilihanMerk } from "../lib/pilihanMerkGudang";
+import { pilihanSah, gantiDariPilihan, kosongkanCacheOpsiMerk, type GantiMerk, type PilihanMerk } from "../lib/pilihanMerkGudang";
 import { merkTampil, labelMerkGanti, TEKS_MERK_KOSONG } from "../lib/merkPermintaan";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,7 +75,9 @@ const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,t
     p_merk_dikeluarkan:ganti?ganti.merk:null,p_master_dikeluarkan:ganti?ganti.masterId:null,p_alasan_merk:ganti?ganti.alasan:null} as any) as any;
   if(error){
     alertGagalSimpan(error,`Proses permintaan ${item.nama_komponen} (item ${item.id})`,{aksi:"memproses permintaan",
-      catatanServer:"Baca pesan di atas. Daftar dimuat ulang - periksa status & angka qty-nya, lalu konfirmasi lagi bila masih perlu.",
+      catatanServer:error?.code==="22023"
+        ?"Baca pesan di atas. Pilihan merk di baris barang ini dikosongkan - pilih merk (dan alasan) lagi, lalu tekan ✓."
+        :"Baca pesan di atas. Daftar dimuat ulang - periksa status & angka qty-nya, lalu konfirmasi lagi bila masih perlu.",
       catatanKoneksi:"Status belum pasti (jawaban server tidak sampai) - daftar dimuat ulang. Kalau item masih di daftar, konfirmasi lagi; kalau sudah pindah, berarti sudah tersimpan."});
     return error?.code==="22023"?"validasi":false;
   }
@@ -132,7 +134,7 @@ const tolakItemGudang=async(itemId:number,catatan:string,adminName:string,ctx:{i
 function QtyEditModal({item,ganti,onConfirm,onCancel,submitting}:{item:any;ganti:GantiMerk|null;onConfirm:(qty:number)=>void;onCancel:()=>void;submitting:boolean}){
   const[qtyInput,setQtyInput]=useState(String(item.qty));
   const qtyNum=Number(qtyInput)||0;
-  const valid=qtyNum>=0&&qtyNum<=item.qty;
+  const valid=qtyInput.trim()!==""&&Number.isFinite(Number(qtyInput))&&qtyNum>=0&&qtyNum<=item.qty; // (2 Des 2026) isian kosong tidak lagi = 0
   const diminta=merkTampil(item.merk);
   const lbl={marginBottom:6,fontSize:11,fontWeight:700,color:"#64748b",textTransform:"uppercase" as const,letterSpacing:.4};
   return(
@@ -371,16 +373,19 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
   // Submit sekarang WAJIB lewat QtyEditModal (5 Sep 2026, fitur Hutang) - reject TETAP langsung
   // (gak ada opsi qty parsial buat reject, tolak ya tolak semua sisa qty item itu).
   const handleQtyConfirm=async(qty:number)=>{
-    if(!qtyTarget)return;
+    if(!qtyTarget||submittingId!==null)return; // klik ganda
     setSubmittingId(qtyTarget.id);
     const ctx=findItemContext(qtyTarget.id);
     // (2 Des 2026) merk dipilih di baris (chip); qty 0 = tidak ada barang keluar -> penggantian tidak dikirim (server menolaknya)
     const ganti=qty>0?gantiDariPilihan(qtyTarget,pilihMerk[qtyTarget.id]):null;
     const hasil=await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
     setSubmittingId(null);
-    if(hasil==="validasi")return; // ditolak aturan (mis. merk/alasan) - modal tetap terbuka, isian tidak hilang
-    if(hasil===true)setPilihMerk(prev=>{const n={...prev};delete n[qtyTarget.id];return n;});
+    // ditolak aturan merk/alasan (22023): pilihan di baris dikosongkan & daftar merk dimuat ulang saat chip diketuk lagi
+    // (master bisa sudah diubah); modal ditutup supaya Gudang memilih ulang di baris. Sukses: pilihan item ini dihapus.
+    if(hasil==="validasi")kosongkanCacheOpsiMerk();
+    if(hasil===true||hasil==="validasi")setPilihMerk(prev=>{const n={...prev};delete n[qtyTarget.id];return n;});
     setQtyTarget(null);
+    if(hasil==="validasi")return;
     fetchData();
   };
 
@@ -440,8 +445,8 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
                   </div>
                   <div style={{display:"flex",flexDirection:"column",gap:6}}>
                     {items.map((it:any)=>(
-                      <div key={it.id} style={{display:"flex",alignItems:"center",gap:8,background:"#f8fafc",borderRadius:9,padding:"8px 10px"}}>
-                        <span style={{flex:1,minWidth:0,fontSize:12.5,fontWeight:600,color:"#334155",overflow:"hidden",textOverflow:"ellipsis"}}>
+                      <div key={it.id} style={{display:"flex",alignItems:"flex-start",gap:8,background:"#f8fafc",borderRadius:9,padding:"8px 10px"}}>
+                        <span style={{flex:1,minWidth:0,fontSize:12.5,fontWeight:600,color:"#334155",overflowWrap:"anywhere"}}>
                           {it.nama_komponen} <span style={{color:"#64748b",fontWeight:500}}>×{it.qty}{it.satuan?` ${it.satuan}`:""}</span>
                           <ChipMerkGudang item={it} pilihan={pilihMerk[it.id]} disabled={submittingId===it.id}
                             onUbah={(pm)=>setPilihMerk(prev=>{const n={...prev};if(pm)n[it.id]=pm;else delete n[it.id];return n;})}/>
@@ -450,15 +455,15 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
                               ✎ Qty dikoreksi Admin dari {r[0].qty_lama} · {akhir.diajukan_oleh||"-"}: {akhir.alasan||"-"}
                             </span>);})()}
                         </span>
-                        <div style={{display:"flex",gap:6,flexShrink:0}}>
+                        <div style={{display:"flex",gap:10,flexShrink:0}}>
                           <button onClick={()=>setQtyTarget(it)} disabled={submittingId===it.id||!pilihanSah(it,pilihMerk[it.id])}
                             aria-label={pilihanSah(it,pilihMerk[it.id])?"Proses - barang disiapkan":"Pilih alasan penggantian merk dulu"}
-                            title="Submit - barang disiapkan"
-                            style={{width:30,height:30,borderRadius:8,border:"1px solid #bbf7d0",background:"#f0fdf4",
-                              color:"#16a34a",cursor:pilihanSah(it,pilihMerk[it.id])?"pointer":"not-allowed",opacity:pilihanSah(it,pilihMerk[it.id])?1:0.4,fontSize:15,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>✓</button>
+                            title="Siapkan barang"
+                            style={{width:40,height:40,borderRadius:9,border:"1px solid #bbf7d0",background:"#f0fdf4",
+                              color:"#15803d",cursor:pilihanSah(it,pilihMerk[it.id])?"pointer":"not-allowed",opacity:pilihanSah(it,pilihMerk[it.id])?1:0.4,fontSize:17,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>✓</button>
                           <button onClick={()=>{setRejectTarget(it);setRejectCatatan("");}} disabled={submittingId===it.id}
-                            title="Reject"
-                            style={{width:30,height:30,borderRadius:8,border:"1px solid #fecaca",background:"#fef2f2",
+                            title="Tolak"
+                            style={{width:40,height:40,borderRadius:9,border:"1px solid #fecaca",background:"#fef2f2",
                               color:"#dc2626",cursor:"pointer",fontSize:15,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
                         </div>
                       </div>
@@ -544,16 +549,19 @@ function HutangList({adminName}:{adminName:string}){
   };
 
   const handleQtyConfirm=async(qty:number)=>{
-    if(!qtyTarget)return;
+    if(!qtyTarget||submittingId!==null)return; // klik ganda
     setSubmittingId(qtyTarget.id);
     const ctx=findItemContext(qtyTarget.id);
     // (2 Des 2026) merk dipilih di baris (chip); qty 0 = tidak ada barang keluar -> penggantian tidak dikirim (server menolaknya)
     const ganti=qty>0?gantiDariPilihan(qtyTarget,pilihMerk[qtyTarget.id]):null;
     const hasil=await prosesSubmitDenganQty(qtyTarget,qty,adminName,ctx?.perm?.divisi,ganti);
     setSubmittingId(null);
-    if(hasil==="validasi")return; // ditolak aturan (mis. merk/alasan) - modal tetap terbuka, isian tidak hilang
-    if(hasil===true)setPilihMerk(prev=>{const n={...prev};delete n[qtyTarget.id];return n;});
+    // ditolak aturan merk/alasan (22023): pilihan di baris dikosongkan & daftar merk dimuat ulang saat chip diketuk lagi
+    // (master bisa sudah diubah); modal ditutup supaya Gudang memilih ulang di baris. Sukses: pilihan item ini dihapus.
+    if(hasil==="validasi")kosongkanCacheOpsiMerk();
+    if(hasil===true||hasil==="validasi")setPilihMerk(prev=>{const n={...prev};delete n[qtyTarget.id];return n;});
     setQtyTarget(null);
+    if(hasil==="validasi")return;
     fetchData();
   };
 
@@ -602,22 +610,22 @@ function HutangList({adminName}:{adminName:string}){
                   </div>
                   <div style={{display:"flex",flexDirection:"column",gap:6}}>
                     {items.map((it:any)=>(
-                      <div key={it.id} style={{display:"flex",alignItems:"center",gap:8,background:"#fef2f2",borderRadius:9,padding:"8px 10px"}}>
-                        <span style={{flex:1,minWidth:0,fontSize:12.5,fontWeight:600,color:"#334155",overflow:"hidden",textOverflow:"ellipsis"}}>
+                      <div key={it.id} style={{display:"flex",alignItems:"flex-start",gap:8,background:"#fef2f2",borderRadius:9,padding:"8px 10px"}}>
+                        <span style={{flex:1,minWidth:0,fontSize:12.5,fontWeight:600,color:"#334155",overflowWrap:"anywhere"}}>
                           {it.nama_komponen} <span style={{color:"#dc2626",fontWeight:700}}>Hutang ×{it.qty}{it.satuan?` ${it.satuan}`:""}</span>
                           {it.qty_diminta_awal&&<span style={{color:WARNA.redup,fontWeight:500}}> (dari {it.qty_diminta_awal})</span>}
                           <ChipMerkGudang item={it} pilihan={pilihMerk[it.id]} disabled={submittingId===it.id}
                             onUbah={(pm)=>setPilihMerk(prev=>{const n={...prev};if(pm)n[it.id]=pm;else delete n[it.id];return n;})}/>
                         </span>
-                        <div style={{display:"flex",gap:6,flexShrink:0}}>
+                        <div style={{display:"flex",gap:10,flexShrink:0}}>
                           <button onClick={()=>setQtyTarget(it)} disabled={submittingId===it.id||!pilihanSah(it,pilihMerk[it.id])}
                             aria-label={pilihanSah(it,pilihMerk[it.id])?"Proses - barang disiapkan":"Pilih alasan penggantian merk dulu"}
-                            title="Submit - barang disiapkan"
-                            style={{width:30,height:30,borderRadius:8,border:"1px solid #bbf7d0",background:"#f0fdf4",
-                              color:"#16a34a",cursor:pilihanSah(it,pilihMerk[it.id])?"pointer":"not-allowed",opacity:pilihanSah(it,pilihMerk[it.id])?1:0.4,fontSize:15,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>✓</button>
+                            title="Siapkan barang"
+                            style={{width:40,height:40,borderRadius:9,border:"1px solid #bbf7d0",background:"#f0fdf4",
+                              color:"#15803d",cursor:pilihanSah(it,pilihMerk[it.id])?"pointer":"not-allowed",opacity:pilihanSah(it,pilihMerk[it.id])?1:0.4,fontSize:17,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>✓</button>
                           <button onClick={()=>{setRejectTarget(it);setRejectCatatan("");}} disabled={submittingId===it.id}
-                            title="Reject"
-                            style={{width:30,height:30,borderRadius:8,border:"1px solid #fecaca",background:"#fef2f2",
+                            title="Tolak"
+                            style={{width:40,height:40,borderRadius:9,border:"1px solid #fecaca",background:"#fef2f2",
                               color:"#dc2626",cursor:"pointer",fontSize:15,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
                         </div>
                       </div>
