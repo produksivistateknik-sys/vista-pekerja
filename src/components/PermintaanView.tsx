@@ -5,7 +5,7 @@ import { Lbl, Card, SectionCard, EmptyState, CardToggle, SearchableSelect } from
 import { DIVISI_CONFIG } from "../lib/panelTypes";
 import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
 import { ringkasAlasanGagal, alertGagalSimpan } from "../lib/koneksi";
-import { buatJedaGabung, buatPenandaTulisanSendiri, type PayloadRealtime } from "../lib/jedaGabung";
+import { buatJedaGabung, buatPenandaTulisanSendiri, namaKanalUnik, pantauStatusKanal, type PayloadRealtime } from "../lib/jedaGabung";
 import { penyebabTanpaRincian, sudahCukupUmurTanpaRincian } from "../lib/rekapPermintaanArsip";
 import { getLocalDateStr, rentangHariLokal } from "../lib/dateHelpers";
 import { BarisMerk } from "./MerkPermintaanTampil"; // (3 Des 2026) baris ringan bila merk diganti Gudang
@@ -148,10 +148,11 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
       setGudangLocked(data?.is_locked??false);
     };
     fetchLock();
-    const ch=supabase.channel("realtime-permintaan-lock-status")
+    const pantau=pantauStatusKanal(fetchLock); // (2 Des 2026) tersambung ulang -> baca ulang status kunci
+    const ch=supabase.channel(namaKanalUnik("realtime-permintaan-lock-status"))
       .on("postgres_changes",{event:"*",schema:"public",table:"gudang_lock_status"},fetchLock)
-      .subscribe();
-    return()=>{supabase.removeChannel(ch);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();supabase.removeChannel(ch);};
   },[]);
 
   useEffect(()=>{
@@ -267,13 +268,13 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     // (2 Des 2026) semburan event digabung jadi satu muat ulang diam-diam; event dari tulisan HP ini sendiri diabaikan.
     const jeda=buatJedaGabung(()=>fetchRiwayat(true));
     muatDiamRef.current.riwayat=()=>fetchRiwayat(true);
-    let pernah=false;
+    const pantau=pantauStatusKanal(()=>jeda.panggil()); // tersambung ULANG / setelah gagal -> muat diam
     const saatEvent=(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();};
-    const ch=supabase.channel(`realtime-permintaan-${jenisTab}-${divisi}`)
+    const ch=supabase.channel(namaKanalUnik(`realtime-permintaan-${jenisTab}-${divisi}`)) // nama unik: lihat lib/jedaGabung
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},saatEvent)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},saatEvent)
-      .subscribe((status:string)=>{if(status==="SUBSCRIBED"){if(pernah)jeda.panggil();pernah=true;}}); // tersambung ULANG -> muat diam
-    return()=>{jeda.batal();supabase.removeChannel(ch);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[jenisTab,divisi,tanggal]);
 
@@ -346,11 +347,11 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
     fetchHutang();
     const jeda=buatJedaGabung(()=>fetchHutang(true)); // (2 Des 2026) semburan digabung, muat ulang diam-diam
     muatDiamRef.current.hutang=()=>fetchHutang(true);
-    let pernah=false;
-    const ch=supabase.channel(`realtime-permintaan-hutang-${divisi}`)
+    const pantau=pantauStatusKanal(()=>jeda.panggil());
+    const ch=supabase.channel(namaKanalUnik(`realtime-permintaan-hutang-${divisi}`))
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},(payload:PayloadRealtime)=>{if(!tulisanSendiri.dariSendiri(payload))jeda.panggil();})
-      .subscribe((status:string)=>{if(status==="SUBSCRIBED"){if(pernah)jeda.panggil();pernah=true;}}); // tersambung ULANG -> muat diam
-    return()=>{jeda.batal();supabase.removeChannel(ch);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[divisi]);
 

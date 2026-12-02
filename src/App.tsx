@@ -8,7 +8,7 @@ import { DIVISI_CONFIG } from "./lib/panelTypes";
 import { BerandaOperator, HeaderOperator } from "./components/BerandaOperator";
 import { BannerPengingat, LaciPengingat } from "./components/PengingatWiring";
 import { usePengingatWiring } from "./lib/usePengingatWiring";
-import { buatJedaGabung } from "./lib/jedaGabung";
+import { buatJedaGabung, namaKanalUnik, pantauStatusKanal } from "./lib/jedaGabung";
 import type { KartuPengingat } from "./lib/pengingatWiring";
 import { GCss } from "./lib/globalCss";
 import { WARNA } from "./lib/warnaTema";
@@ -380,7 +380,7 @@ export default function App(){
         .eq("divisi",user.divisi)
         .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100);
       if(permErr){console.error("[notif permintaan] gagal baca permintaan:",permErr);return;}
-      if(!perms||perms.length===0){if(!cancelled){setNotifCount(0);setNotifTargets([]);}return;}
+      if(!perms||perms.length===0){if(!cancelled&&seq===seqNotif){setNotifCount(0);setNotifTargets([]);}return;}
       const permIds=perms.map((p:any)=>p.id);
       const permMap:Record<number,any>={};
       perms.forEach((p:any)=>{permMap[p.id]=p;});
@@ -412,12 +412,12 @@ export default function App(){
     // (2 Des 2026, "memuat terus") event permintaan seluruh pabrik digabung per semburan (lib/jedaGabung) - dulu tiap event
     // langsung 2 query di SETIAP HP. Isi lencana & daftar target navigasi tidak berubah.
     const jeda=buatJedaGabung(fetchNotifCount);
-    let pernah=false;
-    const ch=supabase.channel("realtime-operator-notif-"+user.id)
+    const pantau=pantauStatusKanal(()=>jeda.panggil()); // tersambung ULANG / setelah gagal -> muat ulang
+    const ch=supabase.channel(namaKanalUnik("realtime-operator-notif-"+user.id)) // nama unik: lihat lib/jedaGabung
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},()=>jeda.panggil())
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan"},()=>jeda.panggil())
-      .subscribe((status:string)=>{if(status==="SUBSCRIBED"){if(pernah)jeda.panggil();pernah=true;}}); // tersambung ULANG -> muat ulang
-    return()=>{cancelled=true;jeda.batal();supabase.removeChannel(ch);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{cancelled=true;pantau.lepas();jeda.batal();supabase.removeChannel(ch);};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.id,user?.divisi]);
 

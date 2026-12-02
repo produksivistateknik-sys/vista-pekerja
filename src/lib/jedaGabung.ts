@@ -41,3 +41,24 @@ export function buatPenandaTulisanSendiri(tabel: string, masaMs = 8000) {
     },
   }
 }
+
+// NAMA KANAL UNIK (2 Des 2026, tinjauan): realtime-js 2.106 `channel(nama)` MENGEMBALIKAN kanal lama bila namanya sama, dan kanal
+// yang dilepas (removeChannel) baru keluar dari daftar setelah server membalas "leave". Effect yang membuat ulang kanal dgn nama sama
+// (mis. tiap renhar berubah) bisa mendapat kanal lama yang sedang keluar -> kanal baru mati diam-diam. Akhiran penghitung = selalu baru.
+let nomorKanal = 0
+export const namaKanalUnik = (dasar: string): string => `${dasar}-${++nomorKanal}`
+
+// Status kanal -> panggil `saatTersambungUlang` bila SUBSCRIBED datang SETELAH kanal pernah tersambung atau pernah gagal
+// (TIMED_OUT/CHANNEL_ERROR/CLOSED bukan karena dilepas sendiri) - event selama putus terlewat, jadi perlu muat ulang.
+export function pantauStatusKanal(saatTersambungUlang: () => void, saatPutus?: () => void) {
+  let pernah = false, dilepas = false
+  return {
+    status(s: string) {
+      if (dilepas) return
+      if (s === 'SUBSCRIBED') { if (pernah) saatTersambungUlang(); pernah = true; return }
+      pernah = true // gagal/putus sebelum tersambung pertama juga dihitung
+      saatPutus?.()
+    },
+    lepas() { dilepas = true },
+  }
+}

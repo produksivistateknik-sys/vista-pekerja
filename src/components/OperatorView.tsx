@@ -5,6 +5,7 @@ import { bacaSemuaHalaman } from "../lib/bacaSemua";
 import { PANEL_TYPES, PCT_STEPS, QTY_DIVISI, PROSES_COLOR, PRIORITAS_COLOR, DIVISI_CONFIG, QC_ITEMS, BUSBAR_KOMPONEN_VALID } from "../lib/panelTypes";
 import { getLocalDateStr, TODAY, addDays, fmtDate, fmtShort } from "../lib/dateHelpers";
 import { withRetry, alertGagalSimpan, klasifikasiErrorSimpan, ringkasAlasanGagal, type RefSimpan } from "../lib/koneksi";
+import { namaKanalUnik, pantauStatusKanal } from "../lib/jedaGabung";
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 import { hariKerjaWib } from "../lib/tanggalWib";
@@ -780,8 +781,12 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // 100 nilai - fallback ke tanpa filter kalau kebetulan lebih (jarang terjadi, tugas 1
     // operator per hari biasanya jauh di bawah itu) drpd filter invalid/gagal subscribe.
     const filterClause=panelIds.length<=100?`id=in.(${panelIds.join(",")})`:undefined;
-    let dilepas=false,pernahTersambung=false;
-    const channel=supabase.channel('realtime-panels-pekerja')
+    // (2 Des 2026) nama kanal UNIK per pembuatan (kanal ini dibuat ulang tiap renhar berubah - nama sama = dapat kanal lama yang sedang
+    // keluar & mati diam-diam, lihat lib/jedaGabung). Putus/gagal -> jarak 60 dtk saat HP dibuka dilewati; tersambung ulang -> muat panel.
+    const pantau=pantauStatusKanal(
+      ()=>{if(kanalPanelPutusRef.current)refreshPanelsSilent();},
+      ()=>{kanalPanelPutusRef.current=true;});
+    const channel=supabase.channel(namaKanalUnik('realtime-panels-pekerja'))
       .on('postgres_changes',filterClause?{event:'UPDATE',schema:'public',table:'panels',filter:filterClause}:{event:'UPDATE',schema:'public',table:'panels'},
         (payload:any)=>{
           const updated=payload.new;
@@ -789,13 +794,8 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
           setPanelsMap(prev=>({...prev,[updated.id]:updated}));
         }
       )
-      .subscribe((status:string)=>{ // (2 Des 2026) kanal putus -> muat ulang panel saat HP dibuka lagi tidak boleh dijeda;
-        if(dilepas)return;                // tersambung ULANG setelah putus -> muat ulang panel (event selama putus terlewat)
-        if(status!=="SUBSCRIBED"){kanalPanelPutusRef.current=true;return;}
-        if(pernahTersambung&&kanalPanelPutusRef.current)refreshPanelsSilent();
-        pernahTersambung=true;
-      });
-    return()=>{dilepas=true;supabase.removeChannel(channel);};
+      .subscribe((status:string)=>pantau.status(status));
+    return()=>{pantau.lepas();supabase.removeChannel(channel);};
   },[renhar]);
 
   const todayTasks=useMemo(()=>{
