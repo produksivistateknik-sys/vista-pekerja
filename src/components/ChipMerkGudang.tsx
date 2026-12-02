@@ -1,6 +1,6 @@
 // CHIP MERK DI BARIS PERMINTAAN GUDANG (2 Des 2026) - merk yang dikeluarkan dipilih di BARIS barang SEBELUM ✓ (dulu di modal
-// sesudahnya). Ketuk chip "X ▾" -> lembar pilihan dari bawah layar (tidak terpotong di 360px): merk diminta (tanda "diminta") + merk lain
-// barang bernama sama & kategori sama dari komponen_master (dimuat saat diketuk, disimpan per barang). Diganti -> chip kuning
+// sesudahnya). Ketuk chip "X ▾" -> modal pilihan di tengah layar (tidak terpotong di 360px): merk diminta (tanda "diminta") + merk lain
+// barang bernama sama & kategori sama dari komponen_master (dimuat saat diketuk, disimpan per barang). Pilihan tampil sbg modal di tengah layar. Diganti -> chip kuning
 // "diganti dari X" + chip alasan wajib (✓ nonaktif sampai dipilih). Permintaan TANPA merk -> boleh pilih tanpa alasan (alasan otomatis
 // ALASAN_TANPA_MERK, tampil "Merk dipilih Gudang"). Server memeriksa ulang semua aturan (RPC proses_pemenuhan_permintaan 7 argumen).
 import { useEffect, useRef, useState } from "react";
@@ -108,14 +108,20 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
       )}
 
       {buka && createPortal( // portal ke body: tidak terpengaruh overflow/transform leluhur baris
+        // (2 Des 2026) modal di TENGAH layar (dulu menempel di bawah & tertutup bar navigasi): lebar 90% maks 420px, tinggi maks 80%;
+        // hanya daftar merk yang bergulir - judul & Tutup selalu terlihat. Gaya = modal lain aplikasi (QtyEditModal / Alasan Reject).
+        // z-index di atas spanduk (10000/10001) & bar navigasi. Tanpa kelas CSS ber-kata "modal"/"card" (jebakan mode gelap).
         <div role="dialog" aria-modal="true" aria-label="Pilih merk yang dikeluarkan" onClick={tutupLembar}
-          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 10002, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 10050, display: "flex", alignItems: "center", justifyContent: "center",
+            padding: "16px 16px calc(16px + env(safe-area-inset-bottom))", boxSizing: "border-box" }}>
           <div ref={lembarRef} onClick={(e) => e.stopPropagation()}
-            style={{ background: "#fff", width: "100%", maxWidth: 480, maxHeight: "min(75vh, 75dvh)", overflowY: "auto", borderRadius: "16px 16px 0 0",
-              padding: "14px 16px calc(16px + env(safe-area-inset-bottom))", boxSizing: "border-box", colorScheme: "light" }}>
-            <div style={{ fontWeight: 800, fontSize: 15, color: "#1e293b" }}>Merk yang dikeluarkan</div>
-            <div style={{ fontSize: 12.5, color: "#5a6a89", margin: "2px 0 12px", overflowWrap: "anywhere" }}>{item.nama_komponen}</div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            style={{ background: "#fff", width: "100%", maxWidth: "min(90vw, 420px)", maxHeight: "min(80vh, 80dvh)", borderRadius: 16,
+              display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box", colorScheme: "light", boxShadow: "0 12px 32px rgba(15,23,42,0.25)" }}>
+            <div style={{ padding: "16px 18px 10px", flexShrink: 0, borderBottom: "1px solid #eef2f7" }}>
+              <div style={{ fontWeight: 800, fontSize: 15, color: "#1e293b" }}>Merk yang dikeluarkan</div>
+              <div style={{ fontSize: 12.5, color: "#5a6a89", marginTop: 2, overflowWrap: "anywhere" }}>{item.nama_komponen}</div>
+            </div>
+            <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "12px 18px", display: "flex", flexDirection: "column", gap: 8 }}>
               <button type="button" autoFocus onClick={() => pilihMerk(null)} style={opsiBtn(!ganti)}>
                 <span>{!ganti ? "✓ " : ""}{diminta || "Tanpa merk"}</span>
                 <span style={{ fontSize: 12, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: "#e0f2fe", color: "#075985", flexShrink: 0 }}>diminta</span>
@@ -129,10 +135,12 @@ export function ChipMerkGudang({ item, pilihan, onUbah, disabled }: {
               {opsi && opsi.length === 0 && <div style={{ fontSize: 13, color: "#5a6a89", padding: "6px 2px" }}>Tidak ada merk lain untuk barang ini di master.</div>}
               {galat && <div role="alert" style={{ fontSize: 13, color: "#b45309", padding: "6px 2px" }}>{galat}</div>}
             </div>
-            <button type="button" onClick={tutupLembar}
-              style={{ width: "100%", minHeight: 44, marginTop: 14, borderRadius: 10, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontWeight: 700, fontSize: 13.5, cursor: "pointer", fontFamily: "inherit" }}>
-              Tutup
-            </button>
+            <div style={{ padding: "10px 18px 16px", flexShrink: 0, borderTop: "1px solid #eef2f7" }}>
+              <button type="button" onClick={tutupLembar}
+                style={{ width: "100%", minHeight: 44, borderRadius: 10, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontWeight: 700, fontSize: 13.5, cursor: "pointer", fontFamily: "inherit" }}>
+                Tutup
+              </button>
+            </div>
           </div>
         </div>,
         document.body,
