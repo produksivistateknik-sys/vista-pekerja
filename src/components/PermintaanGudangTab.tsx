@@ -99,11 +99,12 @@ const prosesSubmitDenganQty=async(item:any,qtyDipenuhi:number,adminName:string,t
 // saat ini, seluruh jumlah otomatis jadi Hutang (lihat prosesSubmitDenganQty di atas).
 // (2 Des 2026) TOLAK item - SATU fungsi utk daftar Permintaan & Hutang (dulu 2 salinan tanpa cek error: gagal simpan tetap
 // dianggap berhasil & notifikasi "ditolak" terkirim). Penjaga status 'pending': item yang barusan diproses petugas lain tidak
-// tertimpa jadi reject. Return true = tersimpan; false = tidak tersimpan (pesan sudah tampil).
-const tolakItemGudang=async(itemId:number,catatan:string,adminName:string,ctx:{item:{nama_komponen?:string;qty?:number;satuan?:string|null};perm?:{divisi?:string|null}|null}|null|undefined):Promise<boolean>=>{
+// tertimpa jadi reject. Return true = tersimpan; "basi" = item sudah tidak pending (pesan tampil); false = galat simpan (pesan
+// tampil, modal tolak tetap terbuka supaya catatan tidak hilang).
+const tolakItemGudang=async(itemId:number,catatan:string,adminName:string,ctx:{item:{nama_komponen?:string;qty?:number;satuan?:string|null};perm?:{divisi?:string|null}|null}|null|undefined):Promise<boolean|"basi">=>{
   const{data,error}=await supabase.from("permintaan_item")
     .update({status:"reject",catatan_reject:catatan||null,updated_by:adminName,updated_at:new Date().toISOString(),dilihat_operator:false})
-    .eq("id",itemId).eq("status","pending").select("id");
+    .eq("id",itemId).eq("status","pending").select("id,nama_komponen,qty,satuan");
   if(error){
     alertGagalSimpan(error,`Tolak permintaan item ${itemId}`,{aksi:"menolak permintaan",
       catatanKoneksi:"Status belum pasti (jawaban server tidak sampai) - daftar dimuat ulang. Kalau item masih di daftar, tolak lagi."});
@@ -111,14 +112,14 @@ const tolakItemGudang=async(itemId:number,catatan:string,adminName:string,ctx:{i
   }
   if(!data||data.length===0){
     alert("Item ini sudah tidak menunggu proses (mungkin baru saja diproses petugas lain). Daftar dimuat ulang - periksa statusnya.");
-    return false;
+    return "basi";
   }
   // Fitur tambahan, GAGAL DI SINI TIDAK BOLEH gagalin update status yang udah beres di atas.
   if(ctx?.perm?.divisi){
     try{
       await supabase.functions.invoke("notify-permintaan",{body:{
         trigger:"reject",targetDivisi:ctx.perm.divisi,
-        namaKomponen:ctx.item.nama_komponen,qty:ctx.item.qty,satuan:ctx.item.satuan,catatanReject:catatan||null,
+        namaKomponen:data[0].nama_komponen??ctx.item.nama_komponen,qty:data[0].qty??ctx.item.qty,satuan:data[0].satuan??ctx.item.satuan,catatanReject:catatan||null, // isi dari baris tersimpan (bukan state lama)
       }});
     }catch{/* notifikasi gagal - diabaikan, status tetap tersimpan */}
   }
@@ -467,9 +468,11 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
   };
 
   const setItemStatus=async(itemId:number,_status:"reject",catatan?:string)=>{
+    if(submittingId!==null)return; // klik ganda
     setSubmittingId(itemId);
-    await tolakItemGudang(itemId,catatan||"",adminName,findItemContext(itemId));
-    setRejectTarget(null);setRejectCatatan("");setSubmittingId(null);
+    const hasil=await tolakItemGudang(itemId,catatan||"",adminName,findItemContext(itemId));
+    setSubmittingId(null);
+    if(hasil!==false){setRejectTarget(null);setRejectCatatan("");}
     fetchData();
   };
 
@@ -563,7 +566,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
               style={{width:"100%",minHeight:70,padding:"10px 12px",borderRadius:10,border:"1.5px solid #fecaca",fontSize:14,fontFamily:"inherit",resize:"vertical" as const,marginBottom:14}}/>
             <div style={{display:"flex",gap:8}}>
               <button onClick={()=>setRejectTarget(null)} style={{flex:1,padding:"10px",borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Batal</button>
-              <button onClick={()=>{if(!rejectCatatan.trim()){alert("Catatan reject wajib diisi");return;}setItemStatus(rejectTarget.id,"reject",rejectCatatan.trim());}}
+              <button disabled={submittingId!==null} onClick={()=>{if(!rejectCatatan.trim()){alert("Catatan reject wajib diisi");return;}setItemStatus(rejectTarget.id,"reject",rejectCatatan.trim());}}
                 style={{flex:1,padding:"10px",borderRadius:10,border:"none",background:"#dc2626",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Konfirmasi</button>
             </div>
           </div>
@@ -632,9 +635,11 @@ function HutangList({adminName}:{adminName:string}){
   };
 
   const doReject=async(itemId:number,catatan:string)=>{
+    if(submittingId!==null)return; // klik ganda
     setSubmittingId(itemId);
-    await tolakItemGudang(itemId,catatan,adminName,findItemContext(itemId));
-    setRejectTarget(null);setRejectCatatan("");setSubmittingId(null);
+    const hasil=await tolakItemGudang(itemId,catatan,adminName,findItemContext(itemId));
+    setSubmittingId(null);
+    if(hasil!==false){setRejectTarget(null);setRejectCatatan("");}
     fetchData();
   };
 
@@ -714,7 +719,7 @@ function HutangList({adminName}:{adminName:string}){
               style={{width:"100%",minHeight:70,padding:"10px 12px",borderRadius:10,border:"1.5px solid #fecaca",fontSize:14,fontFamily:"inherit",resize:"vertical" as const,marginBottom:14}}/>
             <div style={{display:"flex",gap:8}}>
               <button onClick={()=>setRejectTarget(null)} style={{flex:1,padding:"10px",borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Batal</button>
-              <button onClick={()=>{if(!rejectCatatan.trim()){alert("Catatan reject wajib diisi");return;}doReject(rejectTarget.id,rejectCatatan.trim());}}
+              <button disabled={submittingId!==null} onClick={()=>{if(!rejectCatatan.trim()){alert("Catatan reject wajib diisi");return;}doReject(rejectTarget.id,rejectCatatan.trim());}}
                 style={{flex:1,padding:"10px",borderRadius:10,border:"none",background:"#dc2626",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Konfirmasi</button>
             </div>
           </div>
