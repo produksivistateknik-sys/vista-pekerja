@@ -54,7 +54,7 @@ const tombolAksi = (warna: string, latar = "#fff", garis = "#e2e8f0", mati = fal
   display: "flex", alignItems: "center", justifyContent: "center", gap: 4 });
 const tglLokal = (t: string) => { const d = new Date(`${t}T00:00:00`); return isNaN(d.getTime()) ? t : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }); };
 const tombolBungkus = (...a: Parameters<typeof tombolAksi>) => ({ ...tombolAksi(...a), whiteSpace: "normal" as const, lineHeight: 1.2, textAlign: "center" as const });
-const PESAN_FOTO_TERAKHIR = "Foto terakhir sebuah pekerjaan tidak bisa dihapus. Tambahkan foto lain dulu, atau hapus pekerjaannya.";
+const PESAN_FOTO_TERAKHIR = "Dokumentasi terakhir sebuah pekerjaan tidak bisa dihapus. Tambahkan dokumentasi lain dulu, atau hapus pekerjaannya.";
 type DrafFotoTampil = { id: string; src: string; video: boolean };
 const KOTAK_TEKS = { width: "100%", boxSizing: "border-box" as const, padding: 10, borderRadius: 10, fontSize: 16, lineHeight: 1.45, fontFamily: "inherit",
   resize: "vertical" as const, background: "#fff", color: "#1e293b" };
@@ -251,18 +251,18 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
     const kalimatId = pindah.tujuan === "lainnya" ? null : Number(pindah.tujuan);
     const pilih = new Set(pilihSah);
     const habis = kalimat.find((k) => k.id !== kalimatId && (perKalimat.get(k.id) || []).length > 0 && (perKalimat.get(k.id) || []).every((f) => pilih.has(f.url)));
-    if (habis) { alert(`Pekerjaan "${teksKalimatTampil(habis.teks).slice(0, 60)}" akan kehilangan foto terakhirnya - sisakan minimal 1 foto di pekerjaan itu.`); return; }
+    if (habis) { alert(`Pekerjaan "${teksKalimatTampil(habis.teks).slice(0, 60)}" akan kehilangan dokumentasi terakhirnya - sisakan minimal 1 dokumentasi di pekerjaan itu.`); return; }
     mulai();
     const { data, error } = await supabase.rpc("pindahkan_foto_proyek_luar" as any, { p_entri_id: entriId, p_urls: pilihSah, p_kalimat_id: kalimatId, p_oleh: oleh, p_pekerja_id: pid, p_admin: false } as any);
     akhir();
     if (error) {
       if (String((error as any).code || "") === "PT409") { setPindah((x) => (x ? { ...x, tujuan: "" } : x)); alert("Pekerjaan tujuan sudah dihapus orang lain - pilih tujuan lain."); onBerubah(); return; }
-      alertGagalSimpan(galatPL(error), `Pindahkan foto Proyek Luar entri ${entriId}`, { aksi: "pindahkan foto proyek luar", catatanServer: "Foto belum dipindah. Proyek yang sudah Selesai tidak bisa diubah dari aplikasi ini.", catatanKoneksi: "Foto BELUM dipindah - coba lagi saat sinyal ada." });
+      alertGagalSimpan(galatPL(error), `Pindahkan foto Proyek Luar entri ${entriId}`, { aksi: "pindahkan foto proyek luar", catatanServer: "Dokumentasi belum dipindah. Proyek yang sudah Selesai tidak bisa diubah dari aplikasi ini.", catatanKoneksi: "Dokumentasi BELUM dipindah - coba lagi saat sinyal ada." });
       return;
     }
     const n = Number((data as any)?.dipindah) || 0;
     setPindah(null); onBerubah();
-    if (!n) alert("Foto sudah berada di tujuan itu - tidak ada yang berubah.");
+    if (!n) alert("Dokumentasi sudah berada di tujuan itu - tidak ada yang berubah.");
   };
 
   // ── hapus kalimat ──
@@ -389,7 +389,7 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
                   )}
                 </div>
                 {gridFoto(fotos, `${label} · pekerjaan ${i + 1}`, true)}
-                {fotos.length === 0 && !sedangUbah && <div style={{ fontSize: 11.5, color: WARNA.redup, marginTop: 4 }}>Belum ada foto</div>}
+                {fotos.length === 0 && !sedangUbah && <div style={{ fontSize: 12, color: WARNA.redup, marginTop: 4 }}>Belum ada dokumentasi</div>}
                 {bisaUbah && !sedangUbah && !pindah && (
                   <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
                     {tombolFoto(k.id, "+ Foto")}
@@ -439,7 +439,7 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
           {tertunda.map((t) => (
             <div key={t.kunci} style={{ borderTop: "1px dashed #fde68a", paddingTop: 6 }}>
               <div style={{ fontSize: 13, color: "#1e293b", overflowWrap: "anywhere" }}>{t.teks}</div>
-              <div style={{ fontSize: 11.5, color: "#92400e", marginTop: 2 }}>{kunciServer.has(t.kunci) ? `⏳ Sudah tersimpan - ${t.n} foto lagi menyusul.` : `⏳ ${t.n} foto - dikirim otomatis saat sinyal kembali.`}</div>
+              <div style={{ fontSize: 11.5, color: "#92400e", marginTop: 2 }}>{kunciServer.has(t.kunci) ? `⏳ Sudah tersimpan - ${t.n} dokumentasi lagi menyusul.` : `⏳ ${t.n} dokumentasi - dikirim otomatis saat sinyal kembali.`}</div>
             </div>
           ))}
         </div>
@@ -474,23 +474,23 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
           <div style={{ display: "flex" }}>
             <MediaPickerSheet allowVideo disabled={proses || !!menyiapkan} onFiles={(files) => pilihFotoForm(Array.from(files))}
               triggerStyle={{ ...tombolAksi(WARNA.aksenTeks, "#eff6ff", "#bfdbfe", proses || !!menyiapkan) }}>
-              <i className="ti ti-camera-plus" style={{ fontSize: 15 }} /> {menyiapkan ? `Menyiapkan foto ${menyiapkan}` : drafFoto.length ? `+ Foto (${drafFoto.length})` : "+ Foto"}
+              <i className="ti ti-camera-plus" style={{ fontSize: 15 }} /> {menyiapkan ? `Menyiapkan ${menyiapkan}` : drafFoto.length ? `+ Foto (${drafFoto.length})` : "+ Foto"}
             </MediaPickerSheet>
           </div>
           <button type="button" onClick={() => { tambahkan(); }} aria-busy={proses}
             style={{ ...tombolAksi("#fff", WARNA.aksen, WARNA.aksen), flex: "none", minHeight: 46, fontSize: 13.5, opacity: proses ? .85 : 1 }}>
-            {proses ? (progresTambah ? `Mengunggah foto ${progresTambah}...` : "Menyimpan...") : "Tambahkan pekerjaan"}
+            {proses ? (progresTambah ? `Mengunggah dokumentasi ${progresTambah}...` : "Menyimpan...") : "Tambahkan pekerjaan"}
           </button>
         </section>
       )}
 
       {lainnya.length > 0 && (
         <div style={{ marginTop: 12, padding: "10px", borderRadius: 10, background: "#f8fafc", border: "1px dashed #cbd5e1" }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>Foto lainnya (belum dikaitkan ke pekerjaan){lainnya.length ? ` · ${lainnya.length}` : ""}</div>
-          {gridFoto(lainnya, `${label} · foto lainnya`)}
+          <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>{lainnya.length} dokumentasi belum dikaitkan ke pekerjaan</div>
+          {gridFoto(lainnya, `${label} · belum dikaitkan`)}
           {pindah && lainnya.length > 0 && <div style={{ display: "flex", marginTop: 8 }}>
             <button type="button" onClick={() => setPindah({ ...pindah, pilih: new Set([...pindah.pilih, ...lainnya.map((f) => f.url)]) })} disabled={proses}
-              style={tombolAksi(WARNA.aksenTeks, "#eff6ff", "#bfdbfe", proses)}>Pilih semua foto lainnya ({lainnya.length})</button></div>}
+              style={tombolAksi(WARNA.aksenTeks, "#eff6ff", "#bfdbfe", proses)}>Pilih semua yang belum dikaitkan ({lainnya.length})</button></div>}
           {gagalBaris(null)}
         </div>
       )}
@@ -498,26 +498,26 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
       {bisaUbah && !pindah && kalimat.length > 0 && (Array.isArray(e.foto) ? e.foto.length : 0) > 0 && (
         <div style={{ display: "flex", marginTop: 8 }}>
           <button type="button" onClick={mulaiPindah} disabled={proses || !!edit || sibukUnggah}
-            style={{ ...tombolAksi("#334155", "#fff", "#cbd5e1", proses || !!edit || sibukUnggah), whiteSpace: "normal", textAlign: "center" }}><i className="ti ti-arrows-exchange" style={{ fontSize: 15 }} /> Pindahkan foto ke pekerjaan lain</button>
+            style={{ ...tombolAksi("#334155", "#fff", "#cbd5e1", proses || !!edit || sibukUnggah), whiteSpace: "normal", textAlign: "center" }}><i className="ti ti-arrows-exchange" style={{ fontSize: 15 }} /> Pindahkan dokumentasi</button>
         </div>
       )}
 
       {pindah && (
-        <div role="region" aria-label="Pindahkan foto" style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 9990, background: "#fff", color: "#1e293b", colorScheme: "light",
+        <div role="region" aria-label="Pindahkan dokumentasi" style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 9990, background: "#fff", color: "#1e293b", colorScheme: "light",
           borderTop: `3px solid ${WARNA.aksen}`, boxShadow: "0 -6px 18px rgba(15,23,42,.18)", padding: "10px 12px calc(10px + env(safe-area-inset-bottom))", boxSizing: "border-box" }}>
           <div style={{ maxWidth: 520, margin: "0 auto", display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 13, fontWeight: 800 }}>Pindahkan foto · {pilihSah.length} dipilih</div>
-            <div style={{ fontSize: 11.5, color: WARNA.redup, marginTop: -6 }}>Pekerjaan {tglLokal(e.tanggal)} - ketuk foto untuk memilih</div>
+            <div style={{ fontSize: 13, fontWeight: 800 }}>Pindahkan dokumentasi · {pilihSah.length} dipilih</div>
+            <div style={{ fontSize: 11.5, color: WARNA.redup, marginTop: -6 }}>Laporan {tglLokal(e.tanggal)} - ketuk dokumentasi untuk memilih</div>
             <select value={tujuanSah ? pindah.tujuan : ""} onChange={(ev) => setPindah({ ...pindah, tujuan: ev.target.value })} disabled={proses} aria-label="Pindahkan ke"
               style={{ width: "100%", minHeight: 44, padding: "8px 10px", borderRadius: 10, border: "1.5px solid #cbd5e1", fontSize: 16, background: "#fff", color: "#1e293b", boxSizing: "border-box" }}>
               <option value="">Pindahkan ke... (pilih tujuan)</option>
               {kalimat.map((k, i) => { const t = teksKalimatTampil(k.teks); return <option key={k.id} value={String(k.id)}>{`Pekerjaan ${i + 1}: ${t.slice(0, 50)}${t.length > 50 ? "…" : ""}`}</option>; })}
-              <option value="lainnya">Foto lainnya (lepas dari pekerjaan)</option>
+              <option value="lainnya">Belum dikaitkan ke pekerjaan</option>
             </select>
             <div style={{ display: "flex", gap: 8 }}>
               <button type="button" onClick={() => setPindah(null)} disabled={proses} style={tombolAksi("#475569", "#fff", "#e2e8f0", proses)}>Batal</button>
               <button type="button" onClick={jalankanPindah} disabled={proses || !pilihSah.length || !tujuanSah}
-                style={tombolAksi("#fff", WARNA.aksen, WARNA.aksen, proses || !pilihSah.length || !tujuanSah)}>{proses ? "Memindah..." : `Pindahkan ${pilihSah.length || ""} foto`}</button>
+                style={tombolAksi("#fff", WARNA.aksen, WARNA.aksen, proses || !pilihSah.length || !tujuanSah)}>{proses ? "Memindah..." : `Pindahkan ${pilihSah.length || ""} dokumentasi`}</button>
             </div>
           </div>
         </div>
@@ -531,13 +531,13 @@ export function KalimatProyekLuarEntri({ p, e, kalimat, user, bisaUbah, onBeruba
             <div id="pl-hapus-k" style={{ fontWeight: 800, fontSize: 15, color: "#1e293b" }}>Hapus pekerjaan?</div>
             <div style={{ fontSize: 13, color: "#334155", margin: "8px 0 14px", lineHeight: 1.5, overflowWrap: "anywhere" }}>
               "{teksKalimatTampil(hapus.k.teks)}"
-              {hapus.nFoto > 0 && <><br /><br />Pekerjaan ini punya <b>{hapus.nFoto} foto</b>. Pilih yang terjadi pada fotonya:</>}
+              {hapus.nFoto > 0 && <><br /><br />Pekerjaan ini punya <b>{hapus.nFoto} dokumentasi</b>. Pilih yang terjadi pada dokumentasinya:</>}
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {hapus.nFoto > 0 ? (<>
                 <button type="button" autoFocus onClick={() => jalankanHapus("pindahkan")} disabled={proses} style={{ ...tombolAksi("#fff", WARNA.aksen, WARNA.aksen, proses), flex: "none", minHeight: 46 }}>
-                  {proses ? "Memproses..." : 'Pindahkan foto ke "Foto lainnya"'}</button>
-                <button type="button" onClick={() => jalankanHapus("hapus_semua")} disabled={proses} style={{ ...tombolAksi("#b91c1c", "#fff", "#fecaca", proses), flex: "none", minHeight: 46 }}>Hapus pekerjaan & {hapus.nFoto} foto</button>
+                  {proses ? "Memproses..." : 'Simpan dokumentasi sebagai "belum dikaitkan"'}</button>
+                <button type="button" onClick={() => jalankanHapus("hapus_semua")} disabled={proses} style={{ ...tombolAksi("#b91c1c", "#fff", "#fecaca", proses), flex: "none", minHeight: 46 }}>Hapus pekerjaan & {hapus.nFoto} dokumentasi</button>
               </>) : (
                 <button type="button" onClick={() => jalankanHapus("pindahkan")} disabled={proses} style={{ ...tombolAksi("#fff", "#b91c1c", "#b91c1c", proses), flex: "none", minHeight: 46 }}>{proses ? "Memproses..." : "Hapus pekerjaan"}</button>
               )}
