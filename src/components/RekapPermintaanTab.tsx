@@ -2,7 +2,10 @@ import { useState, useEffect, useMemo } from "react";
 import { WARNA } from "../lib/warnaTema";
 import { supabase } from "../lib/supabase";
 import { gabungDenganArsip, muatItemRekap, muatPermintaanTanpaRincian, kelompokRekapPerMerk, type WoRekap, type PermintaanTanpaRincian, type ItemRekap } from "../lib/rekapPermintaanArsip";
-import { LABEL_MERK_DIGANTI, TEKS_MERK_KOSONG } from "../lib/merkPermintaan";
+import { labelMerkGanti, TEKS_MERK_KOSONG } from "../lib/merkPermintaan";
+// (2 Des 2026) merk diminta yang bukan "-" & label rekap ("Merk dipilih Gudang" bila semua permintaan tanpa merk)
+const dimintaBermerk=(daftar:string[])=>daftar.filter(m=>m!==TEKS_MERK_KOSONG);
+const labelMerkDiRekap=(daftar:string[])=>labelMerkGanti(dimintaBermerk(daftar)[0]??null);
 import { muatKoreksiDisetujui, teksTandaKoreksi, type KoreksiPermintaan } from "../lib/koreksiPermintaan";
 import { halamanCetakBerkop } from "../lib/kopSuratKonfig";
 import { asetKopHtml } from "../lib/kopSuratAsetUrl";
@@ -163,7 +166,7 @@ export function RekapPermintaanTab(){
   <table class="rekap">
     <thead><tr><th>Divisi</th><th>Nama Item</th><th>Merk</th><th class="num">Total Qty</th><th class="center">Satuan</th></tr></thead>
     <tbody>
-      ${rows.map(r=>`<tr><td>${escapeHtml(DIVISI_LABEL[r.divisi]||r.divisi)}</td><td>${escapeHtml(r.nama)}${r.koreksi?` <span style="color:#b45309">✎ ${escapeHtml(r.koreksi)}</span>`:""}</td><td>${escapeHtml(r.merk||TEKS_MERK_KOSONG)}${r.jumlahDiganti>0?` <span class="ganti">${escapeHtml(LABEL_MERK_DIGANTI)} (diminta <s>${escapeHtml(r.merkDimintaDiganti.join(", "))}</s>)</span>`:""}</td><td class="num">${escapeHtml(r.totalQty.toLocaleString("id-ID"))}</td><td class="center">${escapeHtml(r.satuan)}</td></tr>`).join("")}
+      ${rows.map(r=>`<tr><td>${escapeHtml(DIVISI_LABEL[r.divisi]||r.divisi)}</td><td>${escapeHtml(r.nama)}${r.koreksi?` <span style="color:#b45309">✎ ${escapeHtml(r.koreksi)}</span>`:""}</td><td>${escapeHtml(r.merk||TEKS_MERK_KOSONG)}${r.jumlahDiganti>0?` <span class="ganti">${escapeHtml(labelMerkDiRekap(r.merkDimintaDiganti))}${dimintaBermerk(r.merkDimintaDiganti).length?` (diminta <s>${escapeHtml(dimintaBermerk(r.merkDimintaDiganti).join(", "))}</s>)`:""}</span>`:""}</td><td class="num">${escapeHtml(r.totalQty.toLocaleString("id-ID"))}</td><td class="center">${escapeHtml(r.satuan)}</td></tr>`).join("")}
     </tbody>
     <tfoot><tr><td colspan="5">Total ${rows.length} jenis item</td></tr></tfoot>
   </table>
@@ -342,8 +345,8 @@ ${kop.body}
                     <td style={{padding:"10px 12px",overflowWrap:"anywhere" as const}}>
                       {r.merk?<b style={{fontWeight:800,color:WARNA.tinta}}>{r.merk}</b>:<span style={{color:WARNA.redup}}>{TEKS_MERK_KOSONG}</span>}
                       {r.jumlahDiganti>0&&<span style={{display:"block",fontSize:12,color:"#9a3412",marginTop:2}}>
-                        <span style={{display:"inline-block",fontWeight:700,padding:"1px 6px",borderRadius:5,background:"#ffedd5"}}>{LABEL_MERK_DIGANTI}</span>{" "}
-                        diminta <s style={{color:WARNA.redup}}>{r.merkDimintaDiganti.join(", ")}</s>{r.jumlahDiganti<r.ids.length?` (${r.jumlahDiganti} dari ${r.ids.length} pengeluaran)`:""}
+                        <span style={{display:"inline-block",fontWeight:700,padding:"1px 6px",borderRadius:5,background:"#ffedd5"}}>{labelMerkDiRekap(r.merkDimintaDiganti)}</span>{" "}
+                        {dimintaBermerk(r.merkDimintaDiganti).length>0&&<>diminta <s style={{color:WARNA.redup}}>{dimintaBermerk(r.merkDimintaDiganti).join(", ")}</s></>}{r.jumlahDiganti<r.ids.length?` (${r.jumlahDiganti} dari ${r.ids.length} pengeluaran)`:""}
                       </span>}
                     </td>
                     <td style={{padding:"10px 12px",textAlign:"right" as const,fontWeight:700,color:"#1e293b"}}>{r.totalQty.toLocaleString("id-ID")}</td>
