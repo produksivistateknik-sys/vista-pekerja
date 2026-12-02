@@ -152,7 +152,8 @@ export function kirimSemuaDrafKalimat(pekerjaId: number): Promise<{ terkirim: st
     const hasil = { terkirim: [] as string[], bentrok: [] as string[], ditolak: [] as { kunci: string; error: any }[] }
     for (const k of Object.keys(bacaSemuaDrafKalimat())) {
       const d = bacaSemuaDrafKalimat()[k]   // dibaca ULANG tiap butir: operator bisa mengetik lagi selama butir sebelumnya terkirim
-      if (!d || !milik(d, pekerjaId) || d.jenis === 'ketik' || d.ditolak || (d.jenis === 'ubah' && (!d.menunggu || d.bentrok))) continue
+      // (2 Des 2026, pekerjaan satu langkah) draf 'tambah' teks saja TIDAK dikirim lagi (pekerjaan wajib berfoto) - dipindah ke form
+      if (!d || !milik(d, pekerjaId) || d.jenis === 'ketik' || d.jenis === 'tambah' || d.ditolak || (d.jenis === 'ubah' && (!d.menunggu || d.bentrok))) continue
       const r = await kirimKunci(k)
       if (!r) continue
       if (r.status === 'ok') hasil.terkirim.push(k)
