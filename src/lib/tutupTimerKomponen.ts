@@ -13,13 +13,16 @@ import { supabase } from "./supabase";
 import { withRetry } from "./koneksi";
 import { getLocalDateStr } from "./dateHelpers";
 
+// tahap: string = tahap itu saja; null/undefined = timer TANPA tahap; SEMUA_TAHAP = semua timer panel+komponen+proses itu,
+// apa pun tahapnya (4 Des 2026, BUSBAR: komponen 100% lewat tahap lain - timer tahap yang dimulai ulang tertinggal jalan).
+export const SEMUA_TAHAP="*semua-tahap*";
 export async function tutupTimerKomponenSelesai(panelId:number,kode:string,proses:string,tahap?:string|null):Promise<number>{
-  const label=`[tutupTimerKomponenSelesai ${proses}${tahap?"/"+tahap:""} ${kode} panel ${panelId}]`;
+  const label=`[tutupTimerKomponenSelesai ${proses}${tahap===SEMUA_TAHAP?"/semua tahap":tahap?"/"+tahap:""} ${kode} panel ${panelId}]`;
   try{
     const{data,error}=await withRetry(()=>{
       let q=supabase.from("fcs_timer_kerja").select("id,mulai,tanggal")
         .eq("panel_id",panelId).eq("kode_komponen",kode).eq("proses",proses).is("selesai",null);
-      q=tahap?q.eq("tahap",tahap):q.is("tahap",null);
+      if(tahap!==SEMUA_TAHAP)q=tahap?q.eq("tahap",tahap):q.is("tahap",null);
       return q.limit(200);
     });
     if(error){console.error(label,"gagal membaca timer aktif:",error);return 0;}
