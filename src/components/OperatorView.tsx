@@ -3647,6 +3647,9 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                                     if(anyTimerRunningTahap){
                                       selesaiSemuaTimer(r.panelId,r.kode,"BUSBAR",t); // (22 Okt) semua timer tahap ini, milik siapa pun
                                     } else {
+                                      // (4 Des 2026) tahap yang sudah 100% tetap boleh dimulai lagi, tapi dikonfirmasi dulu - insiden
+                                      // SDP-POMPA: PLATING dimulai ulang sesudah selesai lalu timer tertinggal jalan.
+                                      if((stTahap.sudahDisimpan100||pctTahap>=100)&&!window.confirm("Tahap ini sudah 100%. Mulai lagi?"))return;
                                       workersTahap.forEach((w:any)=>startTimer(w.id,r.panelId,r.kode,"BUSBAR",viewDate,t));
                                     }
                                   }}
