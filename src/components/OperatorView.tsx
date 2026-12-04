@@ -6,7 +6,7 @@ import { PANEL_TYPES, PCT_STEPS, QTY_DIVISI, PROSES_COLOR, PRIORITAS_COLOR, DIVI
 import { getLocalDateStr, TODAY, addDays, fmtDate, fmtShort } from "../lib/dateHelpers";
 import { withRetry, alertGagalSimpan, klasifikasiErrorSimpan, ringkasAlasanGagal, type RefSimpan } from "../lib/koneksi";
 import { namaKanalUnik, pantauStatusKanal } from "../lib/jedaGabung";
-import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari } from "../lib/tutupTimerKomponen";
+import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari, SEMUA_TAHAP } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 import { hariKerjaWib } from "../lib/tanggalWib";
 import { insertTimerKerja, bacaShiftSesi, tanggalSesiKerja, tahanTimerBaru, EVENT_SESI_SHIFT, tetapkanShift } from "../lib/timerShift";
@@ -1856,6 +1856,13 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
     await catatPersenTimerBusbar(supabase,{panelId,kode,tahap,pct:pctTahap,ids:idsKomp,tanggal:[...new Set([viewDate,hariKerjaWib()])],asal:'simpanProgressTahapBusbar'});
     setPanelsMap((prev:any)=>({...prev,[panelId]:{...panel,checklist:newChecklist}}));
     await autoStopTimerJikaSelesai(panelId,kode,"BUSBAR",pctTahap,idsKomp,tahap);
+    // (4 Des 2026, insiden SDP-POMPA/PP-LIFT FERY+PIYONO) komponen BUSBAR jadi 100% lewat tahap mana pun -> tutup juga timer
+    // tahap LAIN komponen itu yang masih berjalan (mis. PLATING dimulai ulang sesudah selesai, lalu PASANG disimpan 100%
+    // oleh orang lain: kartu hilang, timer PLATING tertinggal). Hanya panel+komponen ini, hanya yang selesai IS NULL.
+    if(combined>=100){
+      const n=await tutupTimerKomponenSelesai(panelId,kode,"BUSBAR",SEMUA_TAHAP);
+      if(n>0)await refreshTimerData();
+    }
     return true;
     }finally{
       setSavingTahap(prev=>({...prev,[savingKey]:false}));
@@ -3640,6 +3647,9 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                                     if(anyTimerRunningTahap){
                                       selesaiSemuaTimer(r.panelId,r.kode,"BUSBAR",t); // (22 Okt) semua timer tahap ini, milik siapa pun
                                     } else {
+                                      // (4 Des 2026) tahap yang sudah 100% tetap boleh dimulai lagi, tapi dikonfirmasi dulu - insiden
+                                      // SDP-POMPA: PLATING dimulai ulang sesudah selesai lalu timer tertinggal jalan.
+                                      if((stTahap.sudahDisimpan100||pctTahap>=100)&&!window.confirm("Tahap ini sudah 100%. Mulai lagi?"))return;
                                       workersTahap.forEach((w:any)=>startTimer(w.id,r.panelId,r.kode,"BUSBAR",viewDate,t));
                                     }
                                   }}
