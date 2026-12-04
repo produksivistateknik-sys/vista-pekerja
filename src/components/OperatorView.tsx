@@ -1406,7 +1406,19 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // kerja lapangan-nya emang gitu: fabrikasi banyak part dalam satu sesi, plating/pasang
     // biasanya sesi/orang lain - beda dari proses lain yang satu operator ngerjain satu komponen
     // utuh dari awal sampai akhir.
-    const bulkAssignBusbarOperatorAndStart=async(rowsGroup:any[],tahap:string,pekerjaIds:number[])=>{
+    // (4 Des 2026) tahap BUSBAR komponen ini sudah 100%? - Mulai Bareng melewati komponen ini (insiden SDP-POMPA: tahap
+    // yang sudah selesai dimulai ulang lalu timer tertinggal jalan). Sumber sama dgn kartu tahap (getBusbarTahapState).
+    // Tiga keadaan: "tidakAda" = komponen ini tidak punya tahap itu (mis. panel busbar-saja tanpa PASANG/HEATSHRINK, grup
+    // dibentuk per nama komponen lintas jenis panel) -> juga dilewati, jangan buat timer tahap yang tidak ada di kartunya.
+    const keadaanTahapBusbar=(r:{panelId:number;kode:string},tahap:string):"tidakAda"|"sudah100"|"belum"=>{
+      const panel=panelsMap[r.panelId];
+      if(!getUrutanTahapBusbar(r.kode,panel?.tipe).includes(tahap))return "tidakAda";
+      const st=getBusbarTahapState(panel?.checklist?.[r.kode]||{},r.kode,panel?.tipe)?.[tahap];
+      return st&&(st.sudahDisimpan100||(Number(st.progress)||0)>=100)?"sudah100":"belum";
+    };
+    const bulkAssignBusbarOperatorAndStart=async(rowsGroupSemua:{panelId:number;kode:string;task:unknown}[],tahap:string,pekerjaIds:number[])=>{
+      const rowsGroup=rowsGroupSemua.filter((r)=>keadaanTahapBusbar(r,tahap)==="belum"); // sudah 100% / tanpa tahap itu dilewati
+      if(rowsGroup.length===0)return;
       if(tahanTimerBaru(wsKey))return; // (12 Nov 2026) ditahan SEBELUM assign: hindari operator ter-assign tanpa timer
       const flatRows=rowsGroup.map((r:any)=>({task:r.task,kode:r.kode,tahap}));
       await updatePekerjaPerKomponenBatch(flatRows,()=>pekerjaIds);
@@ -3505,7 +3517,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                     </div>
                     <div style={{fontSize:11,color:WARNA.redup,marginBottom:14}}>
                       {proses==="BUSBAR"
-                        ?`Timer bakal LANGSUNG MULAI buat SATU tahap yang dipilih, di SEMUA ${group.rows.length} "${group.namaKomponen}" di ${panelCount} panel sekaligus - gak perlu klik Mulai satu-satu per panel lagi. Cocok buat kerja borongan (misal fabrikasi banyak part sekaligus).`
+                        ?`Timer bakal LANGSUNG MULAI buat SATU tahap yang dipilih, di semua "${group.namaKomponen}" (${group.rows.length} komponen, ${panelCount} panel) yang tahap itu belum 100% - gak perlu klik Mulai satu-satu per panel lagi. Cocok buat kerja borongan (misal fabrikasi banyak part sekaligus).`
                         :`Operator akan di-set untuk SEMUA ${group.rows.length} "${group.namaKomponen}" di ${panelCount} panel (menimpa operator lama kalau ada). Timer tetap diklik manual per komponen.`}
                     </div>
                     {proses==="BUSBAR"&&(
@@ -3534,10 +3546,25 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                         );
                       })}
                     </div>
+                    {(()=>{
+                      if(proses!=="BUSBAR"||!bulkAssignTahap)return null;
+                      const kd=group.rows.map((r:{panelId:number;kode:string})=>keadaanTahapBusbar(r,bulkAssignTahap));
+                      const dilewati=kd.filter((k:string)=>k==="sudah100").length, tanpaTahap=kd.filter((k:string)=>k==="tidakAda").length;
+                      return dilewati+tanpaTahap>0?(
+                        <div role="status" style={{fontSize:12,fontWeight:600,color:"#92400e",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"8px 10px",marginBottom:12}}>
+                          {dilewati>0&&<div>{dilewati} komponen dilewati karena sudah 100%</div>}
+                          {tanpaTahap>0&&<div>{tanpaTahap} komponen dilewati karena tidak punya tahap {BUSBAR_TAHAP_LABEL[bulkAssignTahap]||bulkAssignTahap}</div>}
+                        </div>
+                      ):null;
+                    })()}
                     <div style={{display:"flex",gap:8}}>
                       <button onClick={()=>{setBulkAssignProses(null);setBulkAssignGroupKey(null);setBulkAssignTahap(null);}}
                         style={{flex:1,minHeight:44,padding:"10px",borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer"}}>Batal</button>
-                      <button disabled={tempBulkPekerjaIds.length===0||(proses==="BUSBAR"&&!bulkAssignTahap)}
+                      {(()=>{
+                      const nMulaiBusbar=proses==="BUSBAR"&&bulkAssignTahap?group.rows.filter((r:{panelId:number;kode:string})=>keadaanTahapBusbar(r,bulkAssignTahap)==="belum").length:0;
+                      const nonaktif=tempBulkPekerjaIds.length===0||(proses==="BUSBAR"&&(!bulkAssignTahap||nMulaiBusbar===0));
+                      return(
+                      <button disabled={nonaktif}
                         onClick={async()=>{
                           if(proses==="BUSBAR"&&bulkAssignTahap)await bulkAssignBusbarOperatorAndStart(group.rows,bulkAssignTahap,tempBulkPekerjaIds);
                           else await bulkAssignAndStart(proses,group.rows,tempBulkPekerjaIds);
@@ -3546,10 +3573,11 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                           setBulkAssignTahap(null);
                         }}
                         style={{flex:1,minHeight:44,padding:"10px",borderRadius:10,border:"none",
-                          background:(tempBulkPekerjaIds.length===0||(proses==="BUSBAR"&&!bulkAssignTahap))?"#94a3b8":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,
-                          cursor:(tempBulkPekerjaIds.length===0||(proses==="BUSBAR"&&!bulkAssignTahap))?"not-allowed":"pointer"}}>
-                        {proses==="BUSBAR"?`▶ Mulai (${tempBulkPekerjaIds.length})`:`Simpan (${tempBulkPekerjaIds.length})`}
-                      </button>
+                          background:nonaktif?"#94a3b8":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,
+                          cursor:nonaktif?"not-allowed":"pointer"}}>
+                        {proses==="BUSBAR"?(bulkAssignTahap?`▶ Mulai (${nMulaiBusbar} komponen)`:"▶ Mulai"):`Simpan (${tempBulkPekerjaIds.length})`}
+                      </button>);
+                      })()}
                     </div>
                   </div>
                 </div>
