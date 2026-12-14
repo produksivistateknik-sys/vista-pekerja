@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { WARNA } from "../lib/warnaTema";
 import { supabase } from "../lib/supabase";
 import { alertGagalSimpan, ringkasAlasanGagal } from "../lib/koneksi";
@@ -56,6 +57,10 @@ const keluarkanItem=<T extends {id:number}>(peta:Record<number,T[]>,itemId:numbe
   for(const k of Object.keys(peta))n[Number(k)]=peta[Number(k)].filter(it=>it.id!==itemId);
   return n;
 };
+// PORTAL_MODAL (14 Des 2026): jendela qty & tolak dirender ke document.body. Pembungkus tab memakai .fi (animasi `forwards` yang
+// meninggalkan `translate`) -> position:fixed di dalamnya menempel ke SELURUH daftar (bukan layar); kotak jendela berada di tengah
+// daftar & isian autoFocus menarik scroll ke sana (terukur: scroll 0/984/2400 -> 1516 saat jendela dibuka, tetap 1516 setelah Batal).
+// Pola sama ChipMerkGudang (lembar merk lewat portal).
 // Muat AWAL / ganti tanggal-jenis yang gagal: pesan jelas + tombol coba lagi (bukan "Tidak ada permintaan" palsu).
 // Muat ulang DIAM yang gagal tidak memakai ini - daftar lama tetap tampil, galat hanya dicatat di console.
 function GagalMuat({alasan,onUlang}:{alasan:string;onUlang:()=>void}){
@@ -156,7 +161,7 @@ function QtyEditModal({item,ganti,onConfirm,onCancel,submitting}:{item:any;ganti
   const valid=qtyInput.trim()!==""&&Number.isFinite(Number(qtyInput))&&qtyNum>=0&&qtyNum<=item.qty; // (2 Des 2026) isian kosong tidak lagi = 0
   const diminta=merkTampil(item.merk);
   const lbl={marginBottom:6,fontSize:11,fontWeight:700,color:"#64748b",textTransform:"uppercase" as const,letterSpacing:.4};
-  return(
+  return createPortal( // portal ke body - lihat PORTAL_MODAL di atas
     <div onClick={onCancel} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
       <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:380,maxHeight:"min(calc(100vh - 32px), calc(100dvh - 32px))",overflowY:"auto",boxSizing:"border-box" as const,colorScheme:"light"}}>
         <div style={{fontWeight:800,fontSize:15,color:"#1e293b",marginBottom:4}}>Konfirmasi Qty Dikeluarkan</div>
@@ -190,7 +195,7 @@ function QtyEditModal({item,ganti,onConfirm,onCancel,submitting}:{item:any;ganti
           </button>
         </div>
       </div>
-    </div>
+    </div>,document.body
   );
 }
 
@@ -522,7 +527,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
         <QtyEditModal key={qtyTarget.id} item={qtyTarget} ganti={gantiDariPilihan(qtyTarget,pilihMerk[qtyTarget.id])} submitting={submittingId===qtyTarget.id} onCancel={()=>setQtyTarget(null)} onConfirm={handleQtyConfirm}/>
       )}
 
-      {rejectTarget&&(
+      {rejectTarget&&createPortal( // portal ke body - lihat PORTAL_MODAL di atas
         <div onClick={()=>setRejectTarget(null)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
           <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:340}}>
             <div style={{fontWeight:800,fontSize:15,color:"#1e293b",marginBottom:4}}>Alasan Reject</div>
@@ -536,7 +541,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
                 style={{flex:1,padding:"10px",borderRadius:10,border:"none",background:"#dc2626",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Konfirmasi</button>
             </div>
           </div>
-        </div>
+        </div>,document.body
       )}
     </div>
   );
@@ -704,7 +709,7 @@ function HutangList({adminName}:{adminName:string}){
         <QtyEditModal key={qtyTarget.id} item={qtyTarget} ganti={gantiDariPilihan(qtyTarget,pilihMerk[qtyTarget.id])} submitting={submittingId===qtyTarget.id} onCancel={()=>setQtyTarget(null)} onConfirm={handleQtyConfirm}/>
       )}
 
-      {rejectTarget&&(
+      {rejectTarget&&createPortal( // portal ke body - lihat PORTAL_MODAL di atas
         <div onClick={()=>setRejectTarget(null)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
           <div onClick={(e:any)=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:340}}>
             <div style={{fontWeight:800,fontSize:15,color:"#1e293b",marginBottom:4}}>Alasan Reject</div>
@@ -718,7 +723,7 @@ function HutangList({adminName}:{adminName:string}){
                 style={{flex:1,padding:"10px",borderRadius:10,border:"none",background:"#dc2626",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Konfirmasi</button>
             </div>
           </div>
-        </div>
+        </div>,document.body
       )}
     </div>
   );
