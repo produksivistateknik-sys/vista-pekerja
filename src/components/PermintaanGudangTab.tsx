@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { WARNA } from "../lib/warnaTema";
 import { supabase } from "../lib/supabase";
-import { alertGagalSimpan } from "../lib/koneksi";
+import { alertGagalSimpan, ringkasAlasanGagal } from "../lib/koneksi";
 import { SectionCard, SegmentedControl, EmptyState, DatePickerField } from "./gudang/GudangUI";
 import { fetchAllPaged, bacaSemuaPerPotongan } from "../lib/bacaSemua";
 import { getLocalDateStr, rentangHariLokal, rentangBulanLokal, tanggalLokalDari } from "../lib/dateHelpers";
@@ -47,6 +47,25 @@ const groupItemsByPermintaan=(items:any[]):Record<number,any[]>=>{
   return map;
 };
 const fmtDateTime=(d:string)=>d?new Date(d).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"-";
+
+// (14 Des 2026, "daftar melompat ke atas") Setelah ✓/✗ SUKSES, item dikeluarkan dari daftar DI TEMPAT (tanpa "Memuat..." yang
+// membongkar daftar -> tinggi halaman runtuh -> scroll kembali ke 0), lalu tetap SATU muat ulang diam utk kebenaran server
+// (baris hutang baru, koreksi Admin). Dipakai PermintaanList & HutangList - satu fungsi.
+const keluarkanItem=<T extends {id:number}>(peta:Record<number,T[]>,itemId:number):Record<number,T[]>=>{
+  const n:Record<number,T[]>={};
+  for(const k of Object.keys(peta))n[Number(k)]=peta[Number(k)].filter(it=>it.id!==itemId);
+  return n;
+};
+// Muat AWAL / ganti tanggal-jenis yang gagal: pesan jelas + tombol coba lagi (bukan "Tidak ada permintaan" palsu).
+// Muat ulang DIAM yang gagal tidak memakai ini - daftar lama tetap tampil, galat hanya dicatat di console.
+function GagalMuat({alasan,onUlang}:{alasan:string;onUlang:()=>void}){
+  return(
+    <div role="alert" style={{fontSize:12.5,color:"#b91c1c",background:"#fef2f2",border:"1px solid #fecaca",borderRadius:10,padding:"12px 14px",lineHeight:1.5}}>
+      Daftar gagal dimuat ({alasan}). Periksa koneksi, lalu coba lagi.
+      <button onClick={onUlang} style={{display:"block",marginTop:10,minHeight:44,padding:"8px 16px",borderRadius:9,border:"1px solid #fecaca",background:"#fff",color:"#b91c1c",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Muat ulang</button>
+    </div>
+  );
+}
 
 // ── FITUR HUTANG (5 Sep 2026) - pemenuhan sebagian permintaan ──────────────────────────────
 // Proses submit dengan opsi qty partial - dipakai BARENGAN oleh PermintaanList (BBMB/BBMU
@@ -327,27 +346,47 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
   // setItemStatus di bawah). Tanpa ini, tiap 1 klik submit/reject bikin list "berkedip" DUA
   // KALI (sekali dari panggilan langsung, sekali lagi dari realtime echo) - admin gudang yang
   // proses banyak item berturut-turut bakal ngerasa keganggu banget.
+  // (14 Des 2026) seq: hanya hasil muat TERBARU yang dipakai (muat diam dari realtime & setelah ✓/✗ bisa tumpang tindih - hasil
+  // lama yg datang belakangan dulu bisa memunculkan lagi item yang baru diproses). try/finally: galat baca dulu melempar tanpa
+  // tertangkap -> "Memuat..." macet. Muat AWAL gagal -> GagalMuat; muat DIAM gagal -> daftar lama tetap tampil (console saja).
+  const seqRef=useRef(0);
+  const[galatMuat,setGalatMuat]=useState<string|null>(null);
   const fetchData=async(silent=false)=>{
+    const seq=++seqRef.current;
+    const basi=()=>seq!==seqRef.current;
     if(!silent)setLoading(true);
-    // Discope ke tanggal permintaan DIBUAT (bukan tanggal item-nya diproses) - fetch perms dulu
-    // (di-filter tanggal+jenis), baru ambil item punya perm-perm itu.
-    const{startIso,endIso}=rentangHariLokal(tanggal); // (18 Okt 2026) hari menurut jam HP (WIB), bukan UTC
-    const perms=await fetchAllPaged((from,to)=>supabase.from("permintaan").select("*").eq("jenis",jenis)
-      .gte("created_at",startIso).lte("created_at",endIso).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to));
-    if(perms.length===0){setPermMap({});setItemsByPerm({});if(!silent)setLoading(false);return;}
-    const permIds=perms.map((p:any)=>p.id);
-    const allItems=await fetchItemsByPermintaanIds(permIds);
-    const pMap:Record<number,any>={};
-    perms.forEach((p:any)=>{pMap[p.id]=p;});
-    setPermMap(pMap);
-    setItemsByPerm(groupItemsByPermintaan(allItems));
     try{
-      const peta=await muatKoreksiDisetujui((allItems as {id:number;status?:string}[]).filter(it=>it.status==="pending").map(it=>it.id));
-      const hanyaAdmin:Record<number,KoreksiPermintaan[]>={};
-      for(const id of Object.keys(peta)){const r=rantaiKoreksi(peta[Number(id)]).filter(koreksiOlehAdmin);if(r.length)hanyaAdmin[Number(id)]=r;}
-      setKoreksiAdminMap(hanyaAdmin);setGalatPenanda(false);
-    }catch(e){console.error("[Permintaan Gudang] penanda koreksi admin gagal dimuat:",e);setGalatPenanda(true);}
-    if(!silent)setLoading(false);
+      // Discope ke tanggal permintaan DIBUAT (bukan tanggal item-nya diproses) - fetch perms dulu
+      // (di-filter tanggal+jenis), baru ambil item punya perm-perm itu.
+      const{startIso,endIso}=rentangHariLokal(tanggal); // (18 Okt 2026) hari menurut jam HP (WIB), bukan UTC
+      const perms=await fetchAllPaged((from,to)=>supabase.from("permintaan").select("*").eq("jenis",jenis)
+        .gte("created_at",startIso).lte("created_at",endIso).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to));
+      if(basi())return;
+      if(perms.length===0){setPermMap({});setItemsByPerm({});setGalatMuat(null);return;}
+      const permIds=perms.map((p:any)=>p.id);
+      const allItems=await fetchItemsByPermintaanIds(permIds);
+      if(basi())return;
+      const pMap:Record<number,any>={};
+      perms.forEach((p:any)=>{pMap[p.id]=p;});
+      setPermMap(pMap);
+      setItemsByPerm(groupItemsByPermintaan(allItems));
+      setGalatMuat(null);
+      try{
+        const peta=await muatKoreksiDisetujui((allItems as {id:number;status?:string}[]).filter(it=>it.status==="pending").map(it=>it.id));
+        if(basi())return;
+        const hanyaAdmin:Record<number,KoreksiPermintaan[]>={};
+        for(const id of Object.keys(peta)){const r=rantaiKoreksi(peta[Number(id)]).filter(koreksiOlehAdmin);if(r.length)hanyaAdmin[Number(id)]=r;}
+        setKoreksiAdminMap(hanyaAdmin);setGalatPenanda(false);
+      }catch(e){if(basi())return;console.error("[Permintaan Gudang] penanda koreksi admin gagal dimuat:",e);setGalatPenanda(true);}
+    }catch(e){
+      if(basi())return;
+      console.error(`[Permintaan Gudang] gagal memuat daftar ${jenis}${silent?" (muat diam - daftar lama dipertahankan)":""}:`,e);
+      // tanggal/jenis baru: data lama milik tanggal lain -> dikosongkan supaya tidak menyesatkan
+      if(!silent){setPermMap({});setItemsByPerm({});setGalatMuat(ringkasAlasanGagal(e));}
+    }finally{
+      // tidak bergantung pada `silent`: muat awal yg tersusul muat diam tetap mematikan loading lewat muat diam itu
+      if(!basi())setLoading(false);
+    }
   };
 
   useEffect(()=>{
@@ -386,7 +425,8 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
     if(hasil===true||hasil==="validasi")setPilihMerk(prev=>{const n={...prev};delete n[qtyTarget.id];return n;});
     setQtyTarget(null);
     if(hasil==="validasi")return;
-    fetchData();
+    if(hasil===true)setItemsByPerm(prev=>keluarkanItem(prev,qtyTarget.id)); // HANYA setelah sukses
+    fetchData(true); // diam: daftar tidak dibongkar, scroll tetap (14 Des 2026)
   };
 
   const setItemStatus=async(itemId:number,_status:"reject",catatan?:string)=>{
@@ -395,7 +435,8 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
     const hasil=await tolakItemGudang(itemId,catatan||"",adminName,findItemContext(itemId));
     setSubmittingId(null);
     if(hasil!==false){setRejectTarget(null);setRejectCatatan("");}
-    fetchData();
+    if(hasil===true)setItemsByPerm(prev=>keluarkanItem(prev,itemId)); // HANYA setelah sukses
+    fetchData(true); // diam: daftar tidak dibongkar, scroll tetap (14 Des 2026)
   };
 
   const grouped:Record<string,number[]>={};
@@ -409,6 +450,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
   const divisiKeys=Object.keys(grouped).sort();
 
   if(loading)return<div style={{textAlign:"center",padding:40,color:WARNA.redup,fontSize:13}}>Memuat...</div>;
+  if(galatMuat)return<GagalMuat alasan={galatMuat} onUlang={()=>fetchData()}/>;
   // (26 Nov 2026) penanda koreksi Admin gagal dimuat -> beri tahu, daftar tetap tampil
   const peringatanPenanda=galatPenanda?<div style={{fontSize:11.5,color:"#b45309",background:"#fffbeb",borderRadius:8,padding:"6px 10px",marginBottom:8}}>⚠ Penanda koreksi qty dari Admin gagal dimuat - periksa koneksi. Angka qty di daftar tetap yang terbaru.</div>:null;
   if(divisiKeys.length===0)return<EmptyState title={`Tidak ada permintaan ${jenis}`}
@@ -518,17 +560,32 @@ function HutangList({adminName}:{adminName:string}){
 
   // silent - sama fix RiwayatGudangTab.tsx/PermintaanList di atas, biar list gak "berkedip"
   // dobel tiap submit/reject/cicil hutang.
+  // (14 Des 2026) seq + try/finally - sama alasan PermintaanList.fetchData di atas.
+  const seqRef=useRef(0);
+  const[galatMuat,setGalatMuat]=useState<string|null>(null);
   const fetchData=async(silent=false)=>{
+    const seq=++seqRef.current;
+    const basi=()=>seq!==seqRef.current;
     if(!silent)setLoading(true);
-    const hutangItems=await fetchAllPaged((from,to)=>supabase.from("permintaan_item").select("*").eq("is_hutang",true).eq("status","pending").order("id").range(from,to));
-    if(hutangItems.length===0){setPermMap({});setItemsByPerm({});if(!silent)setLoading(false);return;}
-    const permIds=[...new Set(hutangItems.map((it:any)=>it.permintaan_id))];
-    const perms=await bacaSemuaPerPotongan(permIds,(bagian,from,to)=>supabase.from("permintaan").select("*").in("id",bagian).order("id").range(from,to));
-    const pMap:Record<number,any>={};
-    perms.forEach((p:any)=>{pMap[p.id]=p;});
-    setPermMap(pMap);
-    setItemsByPerm(groupItemsByPermintaan(hutangItems));
-    if(!silent)setLoading(false);
+    try{
+      const hutangItems=await fetchAllPaged((from,to)=>supabase.from("permintaan_item").select("*").eq("is_hutang",true).eq("status","pending").order("id").range(from,to));
+      if(basi())return;
+      if(hutangItems.length===0){setPermMap({});setItemsByPerm({});setGalatMuat(null);return;}
+      const permIds=[...new Set(hutangItems.map((it:any)=>it.permintaan_id))];
+      const perms=await bacaSemuaPerPotongan(permIds,(bagian,from,to)=>supabase.from("permintaan").select("*").in("id",bagian).order("id").range(from,to));
+      if(basi())return;
+      const pMap:Record<number,any>={};
+      perms.forEach((p:any)=>{pMap[p.id]=p;});
+      setPermMap(pMap);
+      setItemsByPerm(groupItemsByPermintaan(hutangItems));
+      setGalatMuat(null);
+    }catch(e){
+      if(basi())return;
+      console.error(`[Hutang Gudang] gagal memuat daftar${silent?" (muat diam - daftar lama dipertahankan)":""}:`,e);
+      if(!silent)setGalatMuat(ringkasAlasanGagal(e));
+    }finally{
+      if(!basi())setLoading(false);
+    }
   };
 
   useEffect(()=>{
@@ -562,7 +619,8 @@ function HutangList({adminName}:{adminName:string}){
     if(hasil===true||hasil==="validasi")setPilihMerk(prev=>{const n={...prev};delete n[qtyTarget.id];return n;});
     setQtyTarget(null);
     if(hasil==="validasi")return;
-    fetchData();
+    if(hasil===true)setItemsByPerm(prev=>keluarkanItem(prev,qtyTarget.id)); // HANYA setelah sukses
+    fetchData(true); // diam: daftar tidak dibongkar, scroll tetap (14 Des 2026)
   };
 
   const doReject=async(itemId:number,catatan:string)=>{
@@ -571,11 +629,14 @@ function HutangList({adminName}:{adminName:string}){
     const hasil=await tolakItemGudang(itemId,catatan,adminName,findItemContext(itemId));
     setSubmittingId(null);
     if(hasil!==false){setRejectTarget(null);setRejectCatatan("");}
-    fetchData();
+    if(hasil===true)setItemsByPerm(prev=>keluarkanItem(prev,itemId)); // HANYA setelah sukses
+    fetchData(true); // diam: daftar tidak dibongkar, scroll tetap (14 Des 2026)
   };
 
   const grouped:Record<string,number[]>={};
   Object.values(permMap).forEach((p:any)=>{
+    // (14 Des 2026) item bisa dikeluarkan di tempat (keluarkanItem) -> kartu tanpa item hutang tersisa tidak ditampilkan
+    if(!(itemsByPerm[p.id]||[]).length)return;
     const key=p.divisi||"-";
     if(!grouped[key])grouped[key]=[];
     grouped[key].push(p.id);
@@ -583,6 +644,7 @@ function HutangList({adminName}:{adminName:string}){
   const divisiKeys=Object.keys(grouped).sort();
 
   if(loading)return<div style={{textAlign:"center",padding:40,color:WARNA.redup,fontSize:13}}>Memuat...</div>;
+  if(galatMuat)return<GagalMuat alasan={galatMuat} onUlang={()=>fetchData()}/>;
   if(divisiKeys.length===0)return<EmptyState title="Tidak ada Hutang"
     description="Semua permintaan sudah dipenuhi penuh. Hutang muncul otomatis kalau qty yang dikeluarkan kurang dari yang diminta."
     tip="Hutang bisa dicicil bertahap sampai benar-benar lunas."/>;
