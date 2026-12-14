@@ -356,10 +356,17 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
   // tertangkap -> "Memuat..." macet. Muat AWAL gagal -> GagalMuat; muat DIAM gagal -> daftar lama tetap tampil (console saja).
   const seqRef=useRef(0);
   const[galatMuat,setGalatMuat]=useState<string|null>(null);
+  // jenis/tanggal TERKINI (diisi effect di bawah): muat diam setelah ✓/✗ berjalan dari closure lama - bila Gudang sempat ganti
+  // tab/tanggal selama menyimpan, closure lama akan memuat jenis/tanggal LAMA dan (krn seq) menimpa daftar baru.
+  const kunciRef=useRef({jenis,tanggal});
+  // muat PENUH (tidak diam) yg belum tuntas: bila tersusul muat diam yg GAGAL, kegagalan itu diperlakukan sbg muat penuh
+  // (data dikosongkan + GagalMuat) - kalau tidak, data tanggal/jenis LAMA tampil, atau "Tidak ada permintaan" palsu.
+  const muatPenuhRef=useRef(false);
   const fetchData=async(silent=false)=>{
     const seq=++seqRef.current;
     const basi=()=>seq!==seqRef.current;
-    if(!silent)setLoading(true);
+    const{jenis,tanggal}=kunciRef.current;
+    if(!silent){muatPenuhRef.current=true;setLoading(true);}
     try{
       // Discope ke tanggal permintaan DIBUAT (bukan tanggal item-nya diproses) - fetch perms dulu
       // (di-filter tanggal+jenis), baru ambil item punya perm-perm itu.
@@ -367,7 +374,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
       const perms=await fetchAllPaged((from,to)=>supabase.from("permintaan").select("*").eq("jenis",jenis)
         .gte("created_at",startIso).lte("created_at",endIso).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to));
       if(basi())return;
-      if(perms.length===0){setPermMap({});setItemsByPerm({});setGalatMuat(null);return;}
+      if(perms.length===0){setPermMap({});setItemsByPerm({});setGalatMuat(null);muatPenuhRef.current=false;return;}
       const permIds=perms.map((p:any)=>p.id);
       const allItems=await fetchItemsByPermintaanIds(permIds);
       if(basi())return;
@@ -376,6 +383,7 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
       setPermMap(pMap);
       setItemsByPerm(groupItemsByPermintaan(allItems));
       setGalatMuat(null);
+      muatPenuhRef.current=false;
       try{
         const peta=await muatKoreksiDisetujui((allItems as {id:number;status?:string}[]).filter(it=>it.status==="pending").map(it=>it.id));
         if(basi())return;
@@ -385,9 +393,10 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
       }catch(e){if(basi())return;console.error("[Permintaan Gudang] penanda koreksi admin gagal dimuat:",e);setGalatPenanda(true);}
     }catch(e){
       if(basi())return;
-      console.error(`[Permintaan Gudang] gagal memuat daftar ${jenis}${silent?" (muat diam - daftar lama dipertahankan)":""}:`,e);
+      const penuh=!silent||muatPenuhRef.current;
+      console.error(`[Permintaan Gudang] gagal memuat daftar ${jenis}${penuh?"":" (muat diam - daftar lama dipertahankan)"}:`,e);
       // tanggal/jenis baru: data lama milik tanggal lain -> dikosongkan supaya tidak menyesatkan
-      if(!silent){setPermMap({});setItemsByPerm({});setGalatMuat(ringkasAlasanGagal(e));}
+      if(penuh){setPermMap({});setItemsByPerm({});setGalatMuat(ringkasAlasanGagal(e));}
     }finally{
       // tidak bergantung pada `silent`: muat awal yg tersusul muat diam tetap mematikan loading lewat muat diam itu
       if(!basi())setLoading(false);
@@ -395,13 +404,13 @@ function PermintaanList({jenis,adminName,tanggal}:{jenis:"BBMB"|"BBMU";adminName
   };
 
   useEffect(()=>{
+    kunciRef.current={jenis,tanggal};
     fetchData();
     const ch=supabase.channel(`realtime-gudang-masuk-${jenis}`)
       .on("postgres_changes",{event:"*",schema:"public",table:"permintaan_item"},()=>fetchData(true))
       .on("postgres_changes",{event:"INSERT",schema:"public",table:"permintaan"},()=>fetchData(true))
       .subscribe();
     return()=>{supabase.removeChannel(ch);};
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   },[jenis,tanggal]);
 
   // Push notif ke divisi pengaju - cari item+perm dari state yang UDAH ADA (itemsByPerm/permMap)
@@ -568,14 +577,15 @@ function HutangList({adminName}:{adminName:string}){
   // (14 Des 2026) seq + try/finally - sama alasan PermintaanList.fetchData di atas.
   const seqRef=useRef(0);
   const[galatMuat,setGalatMuat]=useState<string|null>(null);
+  const muatPenuhRef=useRef(false); // sama PermintaanList: muat awal tersusul muat diam yg gagal -> GagalMuat, bukan "Tidak ada Hutang" palsu
   const fetchData=async(silent=false)=>{
     const seq=++seqRef.current;
     const basi=()=>seq!==seqRef.current;
-    if(!silent)setLoading(true);
+    if(!silent){muatPenuhRef.current=true;setLoading(true);}
     try{
       const hutangItems=await fetchAllPaged((from,to)=>supabase.from("permintaan_item").select("*").eq("is_hutang",true).eq("status","pending").order("id").range(from,to));
       if(basi())return;
-      if(hutangItems.length===0){setPermMap({});setItemsByPerm({});setGalatMuat(null);return;}
+      if(hutangItems.length===0){setPermMap({});setItemsByPerm({});setGalatMuat(null);muatPenuhRef.current=false;return;}
       const permIds=[...new Set(hutangItems.map((it:any)=>it.permintaan_id))];
       const perms=await bacaSemuaPerPotongan(permIds,(bagian,from,to)=>supabase.from("permintaan").select("*").in("id",bagian).order("id").range(from,to));
       if(basi())return;
@@ -584,10 +594,12 @@ function HutangList({adminName}:{adminName:string}){
       setPermMap(pMap);
       setItemsByPerm(groupItemsByPermintaan(hutangItems));
       setGalatMuat(null);
+      muatPenuhRef.current=false;
     }catch(e){
       if(basi())return;
-      console.error(`[Hutang Gudang] gagal memuat daftar${silent?" (muat diam - daftar lama dipertahankan)":""}:`,e);
-      if(!silent)setGalatMuat(ringkasAlasanGagal(e));
+      const penuh=!silent||muatPenuhRef.current;
+      console.error(`[Hutang Gudang] gagal memuat daftar${penuh?"":" (muat diam - daftar lama dipertahankan)"}:`,e);
+      if(penuh)setGalatMuat(ringkasAlasanGagal(e));
     }finally{
       if(!basi())setLoading(false);
     }
