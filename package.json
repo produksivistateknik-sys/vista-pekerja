@@ -6,6 +6,7 @@
   "scripts": {
     "cek:kop": "node scripts/cek-kop-sinkron.mjs",
     "cek:cermin": "node scripts/cek-cermin-status.mjs",
+    "uji:gudang": "node scripts/uji-status-gudang.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",

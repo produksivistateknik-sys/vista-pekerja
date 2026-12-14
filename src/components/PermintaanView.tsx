@@ -9,6 +9,8 @@ import { buatJedaGabung, buatPenandaTulisanSendiri, namaKanalUnik, pantauStatusK
 import { penyebabTanpaRincian, sudahCukupUmurTanpaRincian } from "../lib/rekapPermintaanArsip";
 import { getLocalDateStr, rentangHariLokal } from "../lib/dateHelpers";
 import { BarisMerk } from "./MerkPermintaanTampil"; // (3 Des 2026) baris ringan bila merk diganti Gudang
+import { useStatusGudang } from "../lib/useStatusGudang";
+import { teksOperator } from "../lib/statusGudang";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB PERMINTAAN BARANG (BBMB & BBMU) - sistem request/approve pengeluaran
@@ -140,20 +142,12 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
   // Lock permintaan dari Gudang (2 Sep 2026) - gudang_lock_status (1 baris, id=1). Realtime supaya
   // begitu Gudang kunci, form kirim langsung ke-block di semua device operator tanpa perlu refresh.
   // Riwayat Permintaan di bawah TETAP bisa dilihat walau terkunci - cuma form kirim baru yang diblokir.
-  const[gudangLocked,setGudangLocked]=useState(false);
-  useEffect(()=>{
-    const fetchLock=async()=>{
-      const{data,error}=await supabase.from("gudang_lock_status").select("is_locked").eq("id",1).single();
-      if(error){console.error("[PermintaanView] gagal baca status kunci Gudang (status lama dipertahankan):",error);return;}
-      setGudangLocked(data?.is_locked??false);
-    };
-    fetchLock();
-    const pantau=pantauStatusKanal(fetchLock); // (2 Des 2026) tersambung ulang -> baca ulang status kunci
-    const ch=supabase.channel(namaKanalUnik("realtime-permintaan-lock-status"))
-      .on("postgres_changes",{event:"*",schema:"public",table:"gudang_lock_status"},fetchLock)
-      .subscribe((status:string)=>pantau.status(status));
-    return()=>{pantau.lepas();supabase.removeChannel(ch);};
-  },[]);
+  // (14 Des 2026, jadwal otomatis) status dari useStatusGudang - satu sumber dgn gembok Gudang: RPC status_gudang_efektif()
+  // (mode Manual = is_locked, mode Otomatis = jadwal), realtime + tersambung ulang + layar menyala + SATU timer ke jam berubah
+  // berikutnya (tanpa polling). RPC belum ada di server -> kembali ke is_locked. Belum termuat -> form tampil (perilaku lama).
+  const statusGudang=useStatusGudang();
+  const gudangLocked=statusGudang.status?!statusGudang.status.terbuka:false;
+  const teksJadwalGudang=teksOperator(statusGudang.status,statusGudang.jamServerMs);
 
   useEffect(()=>{
     supabase.from("work_orders").select("id,wo,proyek").eq("is_archived",false).order("created_at",{ascending:false})
@@ -444,7 +438,14 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
       wo_number:woObj?.wo||null,proyek:woObj?.proyek||null,panel_nama:panelObj?.nama||null,
     }).select().single();
     if(permErr||!perm){
-      alert("Gagal mengirim permintaan: "+(permErr?.message||"unknown error"));
+      // (14 Des 2026) Isian form SENGAJA tidak dikosongkan pada kegagalan apa pun. Bila server menolak karena gudang tutup
+      // (penjaga sisi server, tahap 3 jadwal otomatis) pesan server ditampilkan & status gudang dibaca ulang supaya kartu
+      // "Gudang Sedang Tutup" langsung muncul.
+      const tolakTutup=/gudang/i.test(permErr?.message||"")&&/tutup/i.test(permErr?.message||"");
+      if(tolakTutup){
+        alert(`${permErr?.message}\n\nPermintaan BELUM terkirim. Isian Anda tetap ada - kirim lagi saat gudang buka.`);
+        statusGudang.segarkan();
+      }else alert("Gagal mengirim permintaan: "+(permErr?.message||"unknown error")+"\n\nIsian Anda tetap ada - coba kirim lagi.");
       setSubmitting(false);
       return;
     }
@@ -522,15 +523,28 @@ export function PermintaanView({user,registerBackHandler,navTarget,onNavTargetCo
       {/* Lock permintaan (2 Sep 2026) - Gudang bisa "tutup" penerimaan baru, form WO/Panel/Komponen
           diganti catatan ini. Riwayat di bawah TETAP tampil apa adanya - cuma form kirim yang diblokir. */}
       {gudangLocked?(
-        <div style={{marginBottom:20,padding:"16px",borderRadius:14,background:"#fef2f2",border:"1.5px solid #fecaca",display:"flex",alignItems:"center",gap:12}}>
-          <span style={{fontSize:24}}>🔒</span>
-          <div>
+        <div role="status" style={{marginBottom:20,padding:"16px",borderRadius:14,background:"#fef2f2",border:"1.5px solid #fecaca",display:"flex",alignItems:"center",gap:12}}>
+          <span aria-hidden style={{fontSize:24,flexShrink:0}}>🔒</span>
+          <div style={{minWidth:0,overflowWrap:"anywhere"}}>
             <div style={{fontWeight:800,fontSize:14,color:"#991b1b"}}>Gudang Sedang Tutup</div>
             <div style={{fontSize:12,color:"#b91c1c",marginTop:2}}>Permintaan tidak bisa dikirim saat ini. Coba lagi nanti.</div>
+            {/* (14 Des 2026) mode Otomatis: kapan buka lagi (null di mode Manual -> teks lama saja) */}
+            {teksJadwalGudang&&<div style={{fontSize:13,fontWeight:800,color:"#991b1b",marginTop:6}}>{teksJadwalGudang}</div>}
+            {statusGudang.galat&&<div role="alert" style={{fontSize:11.5,color:"#92400e",marginTop:6}}>{statusGudang.galat}</div>}
           </div>
         </div>
       ):(
       <>
+      {teksJadwalGudang&&(
+        <div role="status" style={{marginBottom:14,padding:"8px 12px",borderRadius:10,background:"#f0fdf4",border:"1px solid #bbf7d0",
+          fontSize:12.5,fontWeight:700,color:"#166534",display:"flex",alignItems:"center",gap:8}}>
+          <span aria-hidden>🕒</span><span style={{minWidth:0}}>{teksJadwalGudang}</span>
+        </div>
+      )}
+      {statusGudang.galat&&(
+        <div role="alert" style={{marginBottom:14,padding:"8px 12px",borderRadius:10,background:"#fffbeb",border:"1px solid #fde68a",
+          fontSize:12,fontWeight:600,color:"#92400e"}}>{statusGudang.galat}</div>
+      )}
       <div style={{marginBottom:14}}>
         <Lbl>Work Order</Lbl>
         <select value={selectedWoId??""} onChange={(e:any)=>setSelectedWoId(e.target.value?Number(e.target.value):null)} style={selStyle}>

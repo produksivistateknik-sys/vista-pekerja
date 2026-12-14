@@ -1,7 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { WARNA } from "../../lib/warnaTema";
-import { supabase } from "../../lib/supabase";
 import { KoneksiBadge } from "../ui/Primitives";
+import { useStatusGudang } from "../../lib/useStatusGudang";
+import { LembarJadwalGudang } from "./LembarJadwalGudang";
+import { ubahKunciManual, KONFIRMASI_KUNCI } from "../../lib/kunciGudangManual";
 
 export { SectionCard, EmptyState, DatePickerField } from "../ui/Primitives";
 
@@ -43,6 +45,9 @@ export function GudangHeader({subtitle,notifCount,onBellClick,onLogout,adminName
         <span style={{display:"inline-flex",alignItems:"center",gap:4,background:"#eff6ff",color:WARNA.aksenTeks,
           border:"1px solid #0369a130",borderRadius:20,padding:"3px 10px",fontSize:11,fontWeight:700}}>🚚 Gudang</span>
         <div style={{flex:1}}/>
+        {/* (14 Des 2026) kelompok tombol kanan TIDAK terpecah: di layar sempit (<412px, sejak gembok 44px + tombol Jadwal)
+            seluruh kelompok turun utuh ke baris kedua rata kanan, bukan "Keluar" sendirian. */}
+        <div style={{display:"flex",alignItems:"center",gap:6,flexShrink:0,marginLeft:"auto"}}>
         <LockIconButton adminName={adminName}/>
         <button onClick={()=>window.location.reload()} title="Refresh" style={{width:34,height:34,
           border:"1px solid #e2e8f0",borderRadius:8,background:"#f8fafc",display:"flex",alignItems:"center",
@@ -52,6 +57,7 @@ export function GudangHeader({subtitle,notifCount,onBellClick,onLogout,adminName
           fontSize:12,fontWeight:700,fontFamily:"inherit"}}>
           <span>⏻</span> Keluar
         </button>
+        </div>
       </div>
     </div>
   );
@@ -99,40 +105,49 @@ export function SegmentedControl<T extends string>({options,value,onChange}:{
 // kebetulan login bareng ikut ke-update tampilannya juga (bukan cuma operator).
 // REVISI (3 Sep 2026) - dulu card besar terpisah di body GudangHome, sekarang icon kecil di header
 // (sebelah tombol refresh) - logic fetch/realtime/toggle/confirm sama persis, cuma tampilannya.
+// (14 Des 2026, jadwal otomatis tahap 2) status dari useStatusGudang (satu sumber dgn layar operator). Mode Manual: ketuk gembok
+// = perilaku lama (konfirmasi hanya saat mengunci), kini galat diperiksa. Mode Otomatis: ketuk gembok membuka lembar pengaturan.
+// Tombol "Jadwal" (penanda Manual/Otomatis di dalamnya) membuka lembar yang sama di kedua mode. Ukuran 44px (target sentuh).
 function LockIconButton({adminName}:{adminName:string}){
-  const[locked,setLocked]=useState<boolean|null>(null); // null = belum kemuat
+  const st=useStatusGudang();
   const[loading,setLoading]=useState(false);
-
-  const fetchStatus=async()=>{
-    const{data}=await supabase.from("gudang_lock_status").select("is_locked").eq("id",1).single();
-    setLocked(data?.is_locked??false);
-  };
-  useEffect(()=>{
-    fetchStatus();
-    const ch=supabase.channel("realtime-gudang-lock-status")
-      .on("postgres_changes",{event:"*",schema:"public",table:"gudang_lock_status"},fetchStatus)
-      .subscribe();
-    return()=>{supabase.removeChannel(ch);};
-  },[]);
+  const[lembar,setLembar]=useState(false);
+  const s=st.status;
+  const locked=s?!s.terbuka:null;
+  const otomatis=s?.mode==="otomatis"&&!s.cadangan;
 
   const toggle=async()=>{
-    if(locked===null)return;
+    if(!s||otomatis){setLembar(true);return;} // belum termuat/galat -> lembar menampilkan pesan & "Coba lagi"
     const next=!locked;
-    if(next&&!window.confirm("Kunci permintaan? Operator TIDAK akan bisa kirim permintaan baru (BBMB & BBMU) sampai Anda buka lagi."))return;
+    if(next&&!window.confirm(KONFIRMASI_KUNCI))return;
     setLoading(true);
-    await supabase.from("gudang_lock_status").update({is_locked:next,updated_by:adminName,updated_at:new Date().toISOString()}).eq("id",1);
-    setLoading(false);
+    let galat:string|null;
+    try{galat=await ubahKunciManual(next,adminName,!s.cadangan);}
+    catch(e){console.error("[Gudang] ubah kunci melempar:",e);galat="Gagal mengubah kunci gudang - periksa sinyal lalu coba lagi.";}
+    finally{setLoading(false);}
+    if(galat){alert(galat);st.segarkan();return;} // segarkan: mis. mode sudah diubah perangkat lain
+    st.segarkan();
   };
 
-  if(locked===null)return null;
-
+  const judul=!s?(st.galat||"Memuat status gudang…")
+    :`Permintaan ${locked?"Terkunci":"Terbuka"}${otomatis?" (otomatis) - ketuk untuk pengaturan":` - ketuk untuk ${locked?"buka":"kunci"}`}`;
   return(
-    <button onClick={toggle} disabled={loading}
-      title={locked?"Permintaan Terkunci - klik untuk buka":"Permintaan Terbuka - klik untuk kunci"}
-      style={{width:34,height:34,flexShrink:0,border:`1px solid ${locked?"#fecaca":"#bbf7d0"}`,borderRadius:8,
-        background:locked?"#fef2f2":"#f0fdf4",display:"flex",alignItems:"center",justifyContent:"center",
-        cursor:loading?"default":"pointer",fontSize:15,color:locked?"#dc2626":"#16a34a"}}>
-      <i className={`ti ti-lock${locked?"":"-open"}`}/>
-    </button>
+    <>
+      <button onClick={toggle} disabled={loading} title={judul} aria-label={judul}
+        style={{width:44,height:44,flexShrink:0,border:`1px solid ${locked==null?"#e2e8f0":locked?"#fecaca":"#bbf7d0"}`,borderRadius:10,
+          background:locked==null?"#f8fafc":locked?"#fef2f2":"#f0fdf4",display:"flex",alignItems:"center",justifyContent:"center",
+          cursor:loading?"default":"pointer",fontSize:17,color:locked==null?"#64748b":locked?"#dc2626":"#16a34a"}}>
+        {locked==null?<span style={{fontSize:14,fontWeight:800}}>{st.galat?"!":"…"}</span>:<i className={`ti ti-lock${locked?"":"-open"}`}/>}
+      </button>
+      <button onClick={()=>setLembar(true)} title="Pengaturan buka/tutup gudang" aria-haspopup="dialog"
+        aria-label={`Pengaturan buka/tutup gudang, mode ${otomatis?"Otomatis":"Manual"}`}
+        style={{height:44,flexShrink:0,border:"1px solid #e2e8f0",borderRadius:10,background:"#f8fafc",padding:"0 7px",cursor:"pointer",
+          display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:1,fontFamily:"inherit"}}>
+        <span style={{fontSize:12,fontWeight:800,color:"#334155"}}>Jadwal</span>
+        <span style={{fontSize:10,fontWeight:800,borderRadius:20,padding:"0 6px",
+          background:otomatis?"#dbeafe":"#f1f5f9",color:otomatis?WARNA.aksenTeks:"#475569"}}>{otomatis?"Otomatis":"Manual"}</span>
+      </button>
+      {lembar&&<LembarJadwalGudang st={st} adminName={adminName} onTutup={()=>setLembar(false)}/>}
+    </>
   );
 }
