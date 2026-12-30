@@ -5,7 +5,10 @@
 //     klien tiruan - scripts/uji-tanda-operator.mjs).
 // Aturan (CLAUDE.md A.1/A.2): paginasi .range() 1000 baris dgn urutan tetap (status_id); setiap galat ditangani.
 // GAGAL-AMAN: muat PERTAMA gagal = dianggap TIDAK ADA pengecualian (kartu tampil seperti biasa); muat ULANG gagal = data
-// terakhir yang berhasil TETAP dipakai. Pesan ke operator urusan pemanggil (pemuatPernahBerhasil).
+// terakhir yang berhasil TETAP dipakai. Pesan ke operator urusan pemanggil (perluPesan dari muatKodeDikecualikanTerurut).
+// (B1.2 M-1) Peta mengingat DAFTAR PANEL muat terakhir yang berhasil (KUNCI_BERHASIL). Muat gagal utk daftar panel yang BEDA
+// = diperlakukan spt muat pertama gagal (peta dikosongkan + pesan): peta lama milik panel lain tidak dipakai diam-diam, dan
+// urutan berhasil -> daftar kosong -> gagal tidak berakhir diam-diam dgn peta kosong. Galat dicatat SEKALI per rangkaian gagal.
 import { bangunPetaDikecualikan, setPetaDikecualikanGlobal, type BarisDikecualikan } from './kodeDikecualikan'
 
 const VIEW = 'v_komponen_dikecualikan_aktif'
@@ -30,29 +33,41 @@ export async function bacaKomponenDikecualikan(db: any, panelIds: (number | stri
   return semua
 }
 
-let PERNAH_BERHASIL = false
-export const pemuatPernahBerhasil = (): boolean => PERNAH_BERHASIL
+/** Kunci daftar panel (unik, terurut) - pembanding "daftar yang sama dgn muat terakhir yang berhasil". */
+export const kunciPanelTanda = (panelIds: (number | string)[]): string => [...new Set((panelIds || []).map(Number).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b).join(',')
+// null = peta tidak sah utk daftar mana pun (belum pernah berhasil / dikosongkan karena gagal); '' = sah utk daftar kosong.
+let KUNCI_BERHASIL: string | null = null
+let DALAM_RANGKAIAN_GAGAL = false
+/** Pernah berhasil memuat tanda utk daftar panel BERISI dan peta masih sah. */
+export const pemuatPernahBerhasil = (): boolean => KUNCI_BERHASIL !== null && KUNCI_BERHASIL !== ''
+/** Peta yang terpasang adalah hasil muat BERHASIL utk daftar panel ini persis. */
+export const petaSahUntuk = (panelIds: (number | string)[]): boolean => KUNCI_BERHASIL !== null && KUNCI_BERHASIL === kunciPanelTanda(panelIds)
+export function _resetPemuatTanda(): void { KUNCI_BERHASIL = null; DALAM_RANGKAIAN_GAGAL = false }
 // opsi.bolehPasang: false = hasil panggilan ini sudah usang (ada muat yang lebih baru) -> peta tidak diubah.
 export async function muatKodeDikecualikanGlobal(db: any, panelIds: (number | string)[], opsi: { bolehPasang?: () => boolean } = {}): Promise<boolean> {
   const boleh = () => opsi.bolehPasang?.() ?? true
-  // (B1.1 K2) tanpa panel = tanpa query: peta dikosongkan, tetapi TIDAK dihitung "pernah berhasil" (muat sungguhan berikutnya
-  // yang gagal tetap memunculkan pesan "tanda admin belum termuat").
-  if (![...new Set((panelIds || []).map(Number).filter((n) => Number.isFinite(n)))].length) {
-    if (boleh()) setPetaDikecualikanGlobal(new Map())
+  const kunci = kunciPanelTanda(panelIds)
+  // (B1.1 K2) tanpa panel = tanpa query: peta dikosongkan (sah utk daftar kosong), TIDAK dihitung "pernah berhasil" utk daftar
+  // berisi - muat berikutnya yang gagal tetap memunculkan pesan "tanda admin belum termuat".
+  if (!kunci) {
+    if (boleh()) { setPetaDikecualikanGlobal(new Map()); KUNCI_BERHASIL = ''; DALAM_RANGKAIAN_GAGAL = false }
     return true
   }
   try {
     const baris = await bacaKomponenDikecualikan(db, panelIds)
     if (!boleh()) return true
     setPetaDikecualikanGlobal(bangunPetaDikecualikan(baris))
-    PERNAH_BERHASIL = true
+    KUNCI_BERHASIL = kunci
+    DALAM_RANGKAIAN_GAGAL = false
     return true
   } catch (err) {
-    if (PERNAH_BERHASIL) {
-      console.error('[Komponen dikecualikan] gagal memuat ulang - data terakhir yang berhasil tetap dipakai:', err)
+    const catat = !DALAM_RANGKAIAN_GAGAL
+    DALAM_RANGKAIAN_GAGAL = true
+    if (KUNCI_BERHASIL === kunci) {
+      if (catat) console.error('[Komponen dikecualikan] gagal memuat ulang - data terakhir yang berhasil (daftar panel sama) tetap dipakai:', err)
     } else {
-      console.error('[Komponen dikecualikan] gagal memuat - dianggap TIDAK ADA pengecualian (kartu tampil seperti biasa):', err)
-      if (boleh()) setPetaDikecualikanGlobal(new Map())
+      if (catat) console.error('[Komponen dikecualikan] gagal memuat - dianggap TIDAK ADA pengecualian (kartu tampil seperti biasa):', err)
+      if (boleh()) { setPetaDikecualikanGlobal(new Map()); KUNCI_BERHASIL = null }
     }
     return false
   }
@@ -61,9 +76,10 @@ export async function muatKodeDikecualikanGlobal(db: any, panelIds: (number | st
 // PENJAGA URUTAN - semua pemuat (loadData, HP dibuka kembali, event timer) WAJIB lewat sini: hanya panggilan TERAKHIR yang
 // boleh memasang peta, jadi hasil muat lama yang terlambat tidak menimpa hasil yang lebih baru.
 // terbaru=false: ada muat yang lebih baru; pemanggil mengabaikan hasil (termasuk pesan gagal).
+// perluPesan (B1.2 M-1) = muat gagal DAN peta tidak sah utk daftar panel ini -> pemanggil menampilkan "tanda admin belum termuat".
 let URUTAN_MUAT = 0
-export async function muatKodeDikecualikanTerurut(db: any, panelIds: (number | string)[]): Promise<{ ok: boolean; terbaru: boolean }> {
+export async function muatKodeDikecualikanTerurut(db: any, panelIds: (number | string)[]): Promise<{ ok: boolean; terbaru: boolean; perluPesan: boolean }> {
   const ke = ++URUTAN_MUAT
   const ok = await muatKodeDikecualikanGlobal(db, panelIds, { bolehPasang: () => ke === URUTAN_MUAT })
-  return { ok, terbaru: ke === URUTAN_MUAT }
+  return { ok, terbaru: ke === URUTAN_MUAT, perluPesan: !ok && !petaSahUntuk(panelIds) }
 }
