@@ -11,7 +11,7 @@ import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/ku
 // (Rilis B1, 30 Des 2026) tanda "tidak diperlukan" admin - semua di balik FITUR_TIDAK_DIPERLUKAN (flag Vite, default mati)
 import { FITUR_TIDAK_DIPERLUKAN, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
 import { kodeDikecualikan } from "../lib/kodeDikecualikan";
-import { muatKodeDikecualikanTerurut, pemuatPernahBerhasil } from "../lib/muatKodeDikecualikan";
+import { muatKodeDikecualikanTerurut } from "../lib/muatKodeDikecualikan";
 import { useVersiDikecualikan } from "../lib/useVersiDikecualikan";
 import { KartuTidakDiperlukan } from "./KartuTidakDiperlukan";
 import { hariKerjaWib } from "../lib/tanggalWib";
@@ -451,6 +451,13 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   };
   const [timerHariIni,setTimerHariIni]=useState<any[]>([]);
   const [timerLoading,setTimerLoading]=useState<string|null>(null);
+  // (B1.2 K-1/K-2) loading cek Mulai PER KARTU (kunci timerKey) - tidak saling timpa antar kartu spt timerLoading tunggal.
+  // Hanya dipakai saat flag VITE_FITUR_TIDAK_DIPERLUKAN nyala (flag mati: selalu kosong -> tombol identik dgn main).
+  const [cekMulaiKartu,setCekMulaiKartu]=useState<ReadonlySet<string>>(()=>new Set());
+  const aturCekMulai=(k:string,nyala:boolean)=>setCekMulaiKartu(prev=>{
+    if(prev.has(k)===nyala)return prev;
+    const n=new Set(prev);if(nyala)n.add(k);else n.delete(k);return n;
+  });
   // (Rilis B1) peta tanda "tidak diperlukan" (lib/kodeDikecualikan, global) - versi naik = render ulang kartu.
   // Muat: loadData, panel renhar berubah, HP dibuka kembali, event realtime fcs_timer_kerja (tanda baru menutup timer).
   // Muat PERTAMA gagal -> kartu tampil seperti biasa + pesan kecil; muat ULANG gagal -> data terakhir tetap dipakai.
@@ -461,9 +468,10 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
   const muatTanda=(panelIds:(number|string)[])=>{
     if(!FITUR_TIDAK_DIPERLUKAN)return;
     kunciTandaTerakhirRef.current=panelIds.map(Number).sort((x,y)=>x-y).join(",");
-    void muatKodeDikecualikanTerurut(supabase,panelIds).then(({ok,terbaru})=>{
+    // (B1.2 M-1) perluPesan = gagal DAN peta bukan hasil muat berhasil utk daftar panel ini (lib/muatKodeDikecualikan).
+    void muatKodeDikecualikanTerurut(supabase,panelIds).then(({terbaru,perluPesan})=>{
       if(!terbaru)return;
-      setTandaBelumTermuat(!ok&&!pemuatPernahBerhasil());
+      setTandaBelumTermuat(perluPesan);
     });
   };
   const panelIdsRenhar=(daftar:{panel_id?:number|string|null;panelId?:number|string|null}[])=>[...new Set((daftar||[]).map((t)=>t.panel_id||t.panelId).filter(Boolean))] as (number|string)[];
@@ -1135,15 +1143,16 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     if(tahanTimerBaru(wsKey))return;
     // (Rilis B1) komponen bertanda "tidak diperlukan" admin tidak bisa dimulai - cek SERVER saat klik (BUSBAR dgn tahap ikut;
     // proses lain tanpa query). Cek gagal: WIRING ditolak (pesan koneksi), BUSBAR tetap boleh. Pesan dibatasi 5 dtk.
-    // (B1.1 M1) selama cek (maks 4 dtk, lib/tandaOperator BATAS_CEK_TANDA_MS) tombol kartu ini "..." & nonaktif (timerLoading);
-    // dilepas lagi sebelum jalur lama yang memasangnya sendiri. (K4) ditolak karena tanda -> peta tanda dimuat ulang.
+    // (B1.1 M1 / B1.2 K-1,K-2) selama cek (tanda maks 4 dtk lib/tandaOperator BATAS_CEK_TANDA_MS, lalu cekMulaiWiring) tombol
+    // kartu ini "..." & nonaktif lewat loading PER KARTU (cekMulaiKartu), dilepas SESUDAH cekMulaiWiring selesai - setelah
+    // timerLoading lama terpasang, jadi tidak ada jeda tombol aktif. (K4) ditolak karena tanda -> peta tanda dimuat ulang.
+    const kunciKartu=timerKey(panelId,kode,proses,pekerjaId,tahap);
+    const lepasCekKartu=()=>{if(FITUR_TIDAK_DIPERLUKAN)aturCekMulai(kunciKartu,false);};
     if(FITUR_TIDAK_DIPERLUKAN){
-      const kunciCek=timerKey(panelId,kode,proses,pekerjaId,tahap);
-      setTimerLoading(kunciCek);
-      let putusan;
-      try{putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);}
-      finally{setTimerLoading(prev=>prev===kunciCek?null:prev);}
+      aturCekMulai(kunciKartu,true);
+      const putusan=await periksaMulaiTanda(supabase,panelId,kode,proses); // tidak melempar (cekTandaServer menangkap galat)
       if(!putusan.boleh){
+        lepasCekKartu();
         pesanTandaDitolak(panelId,kode,proses,putusan.alasan);
         if(putusan.alasan==="bertanda")muatTanda(panelIdsRenhar(renharRef.current));
         return;
@@ -1153,11 +1162,13 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // (25 Nov 2026, Tahap 4.2) WIRING CONTROL/POWER yang sudah tuntas & tersimpan tidak bisa dimulai lagi - dicek ke server
     // + antrean offline (lib/kunciMulaiWiring). Admin membuka kembali lewat Detail Progres. Proses lain tidak diperiksa.
     if(!tahap&&PROSES_KUNCI_MULAI.includes(proses)){
-      const hasilCek=await cekMulaiWiring(panelId,kode,proses,tanggal);
-      if(hasilCek!=="boleh"){pesanMulaiDitolak(panelId,kode,proses,hasilCek);return;}
+      let hasilCek;
+      try{hasilCek=await cekMulaiWiring(panelId,kode,proses,tanggal);}catch(err){lepasCekKartu();throw err;}
+      if(hasilCek!=="boleh"){lepasCekKartu();pesanMulaiDitolak(panelId,kode,proses,hasilCek);return;}
     }
-    const key=timerKey(panelId,kode,proses,pekerjaId,tahap);
+    const key=kunciKartu;
     setTimerLoading(key);
+    lepasCekKartu();
     // Query builder Supabase sekali-pakai per .await() - dibungkus fungsi biar bisa dipanggil
     // ulang (dibangun fresh tiap kali), dipakai baik buat cek awal maupun re-cek di dalam retry
     // insert di bawah.
@@ -2761,7 +2772,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
         const visibleRows=visibleRowsPraStatus;
         // Sumber grid picker (chip jenis komponen/panel) SEBELUM collect - filter status di sini,
         // bukan collect-state. "Semua" nunjukin semua rows kayak biasa.
-        const chipSourceRows=statusFilter==="ALL"?rows:rows.filter((r:any)=>r.pipelineStatus===statusFilter);
+        const chipSourceRows=(statusFilter==="ALL"?rows:rows.filter((r:any)=>r.pipelineStatus===statusFilter)).filter((r)=>!r.bertanda); // (B1.2 K-3) kartu jenis/panel pemilih tanpa baris bertanda
         // AUDIT FIX (6 Agu 2026): komponen NOT YET yang KEBETULAN udah punya timer aktif (mis. dari
         // sebelum fitur status pipeline ini ada, atau dari operator lain di kode yang sama) TIDAK
         // BOLEH ikut di-lock - dicek langsung ke data live: ada 8 timer aktif hari ini di komponen
@@ -2867,7 +2878,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
               <div style={{display:"flex",gap:8,alignItems:"center"}}>
                 <span style={{fontSize:12,color:"#ffffff99"}}>Shift {shift}</span>
                 <span style={{background:"#ffffff22",color:"#fff",borderRadius:20,padding:"2px 10px",fontSize:11,fontWeight:700}}>
-                  {visibleRows.filter((r:any)=>isDone(r)).length}/{visibleRows.length} selesai
+                  {visibleRows.filter((r)=>!r.bertanda&&isDone(r)).length}/{visibleRows.filter((r)=>!r.bertanda).length} selesai{/* (B1.2 K-3) kartu bertanda bukan pekerjaan */}
                 </span>
               </div>
             </div>
@@ -2888,7 +2899,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                 // SEMUA komponen relevan di proses ini (rows, gak dibatasin status collect) -
                 // rendering kartu tetap lewat visibleRows/visibleRowsPraStatus seperti biasa,
                 // cuma angka di tab ini yang perlu lihat gambaran penuh.
-                const cnt=s==="ALL"?rows.length:rows.filter((r:any)=>r.pipelineStatus===s).length;
+                const cnt=s==="ALL"?rows.filter((r)=>!r.bertanda).length:rows.filter((r)=>!r.bertanda&&r.pipelineStatus===s).length; // (B1.2 K-3)
                 const sc=s==="ALL"?"#475569":STATUS_PIPELINE_STYLE[s].color;
                 const isSel=statusFilter===s;
                 return(
@@ -3429,7 +3440,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
     // tahap) tidak diubah.
     type TimerKartu={selesai?:string|null;panel_id:number;kode_komponen:string;proses:string;tahap?:string|null};
     const adaTimerJalanKartu=(r:{panelId:number;kode:string})=>proses!=="POTONG"&&proses!=="BUSBAR"&&(timerHariIni as TimerKartu[]).some(t=>!t.selesai&&t.panel_id===r.panelId&&t.kode_komponen===r.kode&&t.proses===proses&&!t.tahap);
-    const cardListRows=["POTONG","BENDING","STEL","FINISHING","WIRING CONTROL","WIRING POWER","RENDAM","PAINTING","RAKIT","PASANG KOMPONEN","BUSBAR"].includes(proses)?visibleRows.filter((r:any)=>!(isDone(r)&&r.sudahDisimpan100)||adaTimerJalanKartu(r)):visibleRows;
+    const cardListRows=["POTONG","BENDING","STEL","FINISHING","WIRING CONTROL","WIRING POWER","RENDAM","PAINTING","RAKIT","PASANG KOMPONEN","BUSBAR"].includes(proses)?visibleRows.filter((r:any)=>r.bertanda||!(isDone(r)&&r.sudahDisimpan100)||adaTimerJalanKartu(r)):visibleRows; // (B1.2 K-4) bertanda (selalu ber-timer di rows) SELALU dipertahankan: tombol Selesai
     const komponenGroups:Record<string,{namaKomponen:string,rows:any[]}> = {};
     cardListRows.forEach((r:any)=>{
       const key=r.item?.nama||r.kode;
@@ -3441,7 +3452,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
       // Area ini murni collect-state (gak dipengaruhi statusFilter lagi - lihat visibleRows di
       // atas), jadi cuma 2 kemungkinan: udah collect tapi semua udah selesai, atau emang belum
       // collect apa-apa sama sekali.
-      const semuaSudahSelesai=visibleRows.length>0&&cardListRows.length===0;
+      const semuaSudahSelesai=visibleRows.some((r)=>!r.bertanda)&&cardListRows.length===0; // (B1.2 K-3)
       return(
         <div style={{textAlign:"center",padding:"24px 10px",color:semuaSudahSelesai?"#16a34a":"#94a3b8",fontSize:12}}>
           {semuaSudahSelesai?"✅ Semua komponen di proses ini sudah selesai.":(
@@ -3566,8 +3577,9 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
     return[bulkToolbarPotong,bulkToolbarAssignMulai,...groups.map(group=>{
       const groupKey=group.namaKomponen;
       const isOpen=expandedPanel[proses]===groupKey;
-      const panelCount=new Set(group.rows.map((r:any)=>r.panelId)).size;
-      const belumAdaOperatorCount=group.rows.filter((r:any)=>{
+      const rowsKerjaGrup=group.rows.filter((r)=>!r.bertanda); // (B1.2 K-3) hitungan grup tanpa kartu bertanda
+      const panelCount=new Set(rowsKerjaGrup.map((r:any)=>r.panelId)).size;
+      const belumAdaOperatorCount=rowsKerjaGrup.filter((r:any)=>{
         if(proses==="BUSBAR"){
           const ppk=(r.task.pekerja_per_komponen||{})[r.kode];
           return!ppk||!Object.values(ppk).some((ids:any)=>Array.isArray(ids)&&ids.length>0);
@@ -3583,7 +3595,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 14px",cursor:"pointer",background:isOpen?"#eff6ff":"#fff"}}>
             <div style={{display:"flex",flexDirection:"column",gap:2}}>
               <span style={{fontWeight:700,fontSize:13,color:"#1e293b"}}>{group.namaKomponen}</span>
-              <span style={{fontSize:10,color:WARNA.redup}}>{panelCount} panel · {group.rows.length} komponen{belumAdaOperatorCount>0?` · ${belumAdaOperatorCount} belum ada operator`:""}</span>
+              <span style={{fontSize:10,color:WARNA.redup}}>{panelCount} panel · {rowsKerjaGrup.length} komponen{belumAdaOperatorCount>0?` · ${belumAdaOperatorCount} belum ada operator`:""}</span>
             </div>
             <span style={{fontSize:14,color:"#94a3b8",transition:"transform .15s",transform:isOpen?"rotate(180deg)":"none"}}>▾</span>
           </div>
@@ -3592,7 +3604,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
               {proses!=="POTONG"&&proses!=="RENDAM"&&proses!=="PAINTING"&&!operatorPerKartu&&(
                 <button onClick={()=>{setBulkAssignProses(proses);setBulkAssignGroupKey(groupKey);setTempBulkPekerjaIds([]);setBulkAssignTahap(null);}}
                   style={{padding:"10px",minHeight:44,borderRadius:10,border:"none",background:WARNA.aksen,color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer"}}>
-                  {proses==="BUSBAR"?`Mulai Bareng (${group.rows.length} komponen)`:`Pilih Operator (${group.rows.length} komponen)`}
+                  {proses==="BUSBAR"?`Mulai Bareng (${rowsKerjaGrup.length} komponen)`:`Pilih Operator (${rowsKerjaGrup.length} komponen)`}
                 </button>
               )}
               {proses!=="POTONG"&&proses!=="RENDAM"&&proses!=="PAINTING"&&!operatorPerKartu&&bulkAssignProses===proses&&bulkAssignGroupKey===groupKey&&(
@@ -3607,8 +3619,8 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                     </div>
                     <div style={{fontSize:11,color:WARNA.redup,marginBottom:14}}>
                       {proses==="BUSBAR"
-                        ?`Timer bakal LANGSUNG MULAI buat SATU tahap yang dipilih, di semua "${group.namaKomponen}" (${group.rows.length} komponen, ${panelCount} panel) yang tahap itu belum 100% - gak perlu klik Mulai satu-satu per panel lagi. Cocok buat kerja borongan (misal fabrikasi banyak part sekaligus).`
-                        :`Operator akan di-set untuk SEMUA ${group.rows.length} "${group.namaKomponen}" di ${panelCount} panel (menimpa operator lama kalau ada). Timer tetap diklik manual per komponen.`}
+                        ?`Timer bakal LANGSUNG MULAI buat SATU tahap yang dipilih, di semua "${group.namaKomponen}" (${rowsKerjaGrup.length} komponen, ${panelCount} panel) yang tahap itu belum 100% - gak perlu klik Mulai satu-satu per panel lagi. Cocok buat kerja borongan (misal fabrikasi banyak part sekaligus).`
+                        :`Operator akan di-set untuk SEMUA ${rowsKerjaGrup.length} "${group.namaKomponen}" di ${panelCount} panel (menimpa operator lama kalau ada). Timer tetap diklik manual per komponen.`}
                     </div>
                     {proses==="BUSBAR"&&(
                       <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:14}}>
@@ -3725,7 +3737,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                           const tahapSebelumnyaLabel=ti>0?BUSBAR_TAHAP_LABEL[busbarUrutan[ti-1]]:null;
                           const timerKeysTahap=workersTahap.map((w:any)=>timerKey(r.panelId,r.kode,"BUSBAR",w.id,t));
                           const anyTimerRunningTahap=timerKeysTahap.some((k:string)=>!!timerAktif[k])||timerHariIni.some((x:any)=>!x.selesai&&x.panel_id===r.panelId&&x.kode_komponen===r.kode&&x.proses==="BUSBAR"&&x.tahap===t); // (22 Okt) termasuk di luar daftar
-                          const anyLoadingTahap=timerKeysTahap.some((k:string)=>timerLoading===k);
+                          const anyLoadingTahap=timerKeysTahap.some((k:string)=>timerLoading===k||cekMulaiKartu.has(k));
                           // (7 Nov 2026) tombol = sesi tahap ini yang sedang berjalan, dari mulai paling awal (sama dgn pil admin
                           // "berjalan sejak"); dulu ditambah sesi selesai milik kartu -> shift malam kemarin ikut terhitung.
                           const sesiJalanTahap=[...timerKeysTahap.map((k:string)=>timerAktif[k]).filter(Boolean),
@@ -3860,7 +3872,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                         // Selesai menghentikan semuanya (dulu timer orang yang dikeluarkan dari daftar terus berjalan).
                         const timerKeys=workers.map((w:any)=>timerKey(r.panelId,r.kode,proses,w.id));
                         const anyTimerRunning=daftarK.entri.some(e=>e.status==="berjalan");
-                        const anyLoading=timerKeys.some((k:string)=>timerLoading===k);
+                        const anyLoading=timerKeys.some((k:string)=>timerLoading===k||cekMulaiKartu.has(k));
                         // (7 Nov 2026) tombol = sesi yang sedang berjalan (lib/durasiTimer), bukan total hari per operator.
                         const sesiJalanK=timerHariIni.filter((x:any)=>!x.selesai&&x.panel_id===r.panelId&&x.kode_komponen===r.kode&&x.proses===proses&&!x.tahap);
                         const durasiLabel=sesiJalanK.length?labelDurasiTimer(menitSesiBerjalan(sesiJalanK)):"";
@@ -4090,7 +4102,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                       background:rBg,verticalAlign:"middle"};
                     // (Rilis B1) bertanda admin & timer masih berjalan -> satu sel lebar: label + tombol Selesai saja.
                     if(r.bertanda)return(<tr key={`${r.task.id}-${r.kode}`}><td colSpan={100} style={td}>
-                      <div style={{position:"sticky",left:0,width:"fit-content",maxWidth:"100vw"}}>{/* (B1.1) menempel kiri saat tabel digeser */}
+                      <div style={{position:"sticky",left:0,width:"fit-content",maxWidth:"calc(100vw - 48px)"}}>{/* (B1.1) menempel kiri saat tabel digeser */}
                       <KartuTidakDiperlukan baris namaKomponen={r.item?.nama||r.kode} kode={r.kode} namaPanel={r.panel?.nama||r.task.panel||""} proses={proses}
                         sibuk={selesaiBertandaSibuk===`${r.panelId}_${r.kode}_${proses}`} onSelesai={()=>selesaiTimerBertanda(r.panelId,r.kode,proses)}/>
                       </div>
@@ -4236,7 +4248,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                                 {workers.map((w:any)=>{
                                   const key=`${r.panelId}_${r.kode}_${proses}_${w.id}`;
                                   const timer=timerAktif[key];
-                                  const loading=timerLoading===key;
+                                  const loading=timerLoading===key||cekMulaiKartu.has(key);
                                   const durasiLabel=timer?labelDurasiTimer(menitSesiBerjalan([timer])):""; // (7 Nov 2026) sesi berjalan saja
                                   return(
                                     <div key={w.id} style={{display:"flex",alignItems:"center",gap:5,
