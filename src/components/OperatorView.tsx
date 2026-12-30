@@ -10,7 +10,7 @@ import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari, SEMUA_TAHAP } fro
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 // (Rilis B1, 30 Des 2026) tanda "tidak diperlukan" admin - semua di balik FITUR_TIDAK_DIPERLUKAN (flag Vite, default mati)
 import { FITUR_TIDAK_DIPERLUKAN, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
-import { kodeDikecualikan } from "../lib/kodeDikecualikan";
+import { kodeDikecualikan, petaDikecualikanGlobal } from "../lib/kodeDikecualikan";
 import { muatKodeDikecualikanTerurut } from "../lib/muatKodeDikecualikan";
 import { useVersiDikecualikan } from "../lib/useVersiDikecualikan";
 import { KartuTidakDiperlukan } from "./KartuTidakDiperlukan";
@@ -32,8 +32,8 @@ import {
   getUrutanTahapBusbar, hitungProgressBusbarGabungan, getFlatOperatorIds, getProgressOnDate, selesaiSebelumTanggal,
   daftarKoreksiRiwayat, entriRiwayatAktif, sudahDisimpan100Pada,
   getLatestProgress, getFirstCompletionDate, pColor, pBg, renderNamaKomponen,
-  computeProsesStatus, alasanNotYet, computeBusbarTahapStatus, getBusbarCapTahap, getRelevantProsesForKode, getBestProgressMap, type ProsesStatus,
-  isKomponenTahapPasang, getUrutanCap, maxQtyUntukPct, getUrutanFloor, minQtyUntukPct, muatAturanUrutan,
+  computeProsesStatus, alasanNotYet, petaStatusDenganTanda, computeBusbarTahapStatus, getBusbarCapTahap, getRelevantProsesForKode, getBestProgressMap, type ProsesStatus,
+  isKomponenTahapPasang, getUrutanCap, maxQtyUntukPct, getUrutanFloor, minQtyUntukPct, muatAturanUrutan, prosesMekanikBertanda,
 } from "../lib/panelHelpers";
 import { STATUS_TUGAS_NP } from "../lib/progressHelpers";
 import { Badge, Card, Lbl, Inp, Btn } from "./ui/Primitives";
@@ -905,7 +905,8 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     const panel=panelsMap[panelId];
     const cl=panel?.checklist?.[kode];
     if(!panel||!cl)return null;
-    const cap=getUrutanCap(kode,panel.tipe,proses,cl.progress,prosesRelevanSet,prosesRelevanHasMapping);
+    // (T2) proses mekanik bertanda admin dilewati (sama dgn trigger 20261230010000)
+    const cap=getUrutanCap(kode,panel.tipe,proses,cl.progress,prosesRelevanSet,prosesRelevanHasMapping,prosesMekanikBertanda(panelId,kode,petaDikecualikanGlobal()));
     if(!cap)return null;
     const qtyKomp=cl.qty||0;
     return{capQty:maxQtyUntukPct(qtyKomp,cap.pctSebelum),...cap};
@@ -920,7 +921,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     const panel=panelsMap[panelId];
     const cl=panel?.checklist?.[kode];
     if(!panel||!cl)return null;
-    const fl=getUrutanFloor(kode,panel.tipe,proses,cl.progress,prosesRelevanSet,prosesRelevanHasMapping);
+    const fl=getUrutanFloor(kode,panel.tipe,proses,cl.progress,prosesRelevanSet,prosesRelevanHasMapping,prosesMekanikBertanda(panelId,kode,petaDikecualikanGlobal()));
     if(!fl)return null;
     const minQty=minQtyUntukPct(cl.qty||0,fl.pctSesudah);
     return minQty>0?{minQty,...fl}:null;
@@ -2716,8 +2717,10 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             const sudahPernahMulai=idsKompRow.some((pid:number)=>!!timerPernahMulai[`${panelId}_${kode}_${proses}_${pid}`]);
             const relevantProsesKode=getRelevantProsesForKode(kode,panel.tipe,prosesRelevanSet,prosesRelevanHasMapping);
             const petaPipeline=getBestProgressMap(cl);
-            const pipelineStatus=computeProsesStatus(petaPipeline,proses,relevantProsesKode);
-            const alasanStatus=isBusbarKomp?null:alasanNotYet(petaPipeline,proses,relevantProsesKode);
+            // (T2) peta khusus status: proses mekanik bertanda admin = 100 (flag mati -> peta tanda kosong -> peta sama)
+            const petaStatus=petaStatusDenganTanda(petaPipeline,panelId,kode,petaDikecualikanGlobal());
+            const pipelineStatus=computeProsesStatus(petaStatus,proses,relevantProsesKode);
+            const alasanStatus=isBusbarKomp?null:alasanNotYet(petaStatus,proses,relevantProsesKode);
             rows.push({task,panel,panelId,item:item||busbarItem,kode,qtyKomp,qtyProses,pct,priColor,ki,wpDef,
               isFirst:ki===0,rowCount:(task.komponen||[]).length,isBusbar:isBusbarKomp,
               aktualSelesai:getFirstCompletionDate(cl,proses),sudahDisimpan100,sudahPernahMulai,pipelineStatus,alasanStatus,

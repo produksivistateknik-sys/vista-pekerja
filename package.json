@@ -8,6 +8,7 @@
     "cek:cermin": "node scripts/cek-cermin-status.mjs",
     "uji:gudang": "node scripts/uji-status-gudang.mjs",
     "uji:tanda": "node scripts/uji-tanda-operator.mjs",
+    "uji:urutan-t2": "node scripts/uji-tanda-urutan-t2.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",

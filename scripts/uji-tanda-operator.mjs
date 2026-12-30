@@ -34,7 +34,7 @@ async function bundel(sumber) {
         return null
       },
       load(id) {
-        if (id === 'masuk-uji') return `export * from ${JSON.stringify(SRC('lib/tandaOperator.ts'))}; export * as K from ${JSON.stringify(SRC('lib/kodeDikecualikan.ts'))}; export * as M from ${JSON.stringify(SRC('lib/muatKodeDikecualikan.ts'))}; export { selesaiSebelumTanggal, getLatestProgress, getProgressOnDate, sudahDisimpan100Pada, getFlatOperatorIds, getRelevantProsesForKode, getBestProgressMap, computeProsesStatus, alasanNotYet, getFirstCompletionDate } from ${JSON.stringify(SRC('lib/panelHelpers.tsx'))};`
+        if (id === 'masuk-uji') return `export * from ${JSON.stringify(SRC('lib/tandaOperator.ts'))}; export * as K from ${JSON.stringify(SRC('lib/kodeDikecualikan.ts'))}; export * as M from ${JSON.stringify(SRC('lib/muatKodeDikecualikan.ts'))}; export { selesaiSebelumTanggal, getLatestProgress, getProgressOnDate, sudahDisimpan100Pada, getFlatOperatorIds, getRelevantProsesForKode, getBestProgressMap, computeProsesStatus, alasanNotYet, getFirstCompletionDate, petaStatusDenganTanda } from ${JSON.stringify(SRC('lib/panelHelpers.tsx'))};`
         if (id === 'supabase-tiruan') return 'export const supabase = {}; export const supabaseUrl = ""; export const supabaseAnonKey = "";'
         const n = path.normalize(id)
         if (ganti[n] !== undefined) return ganti[n]
@@ -189,6 +189,8 @@ function jalankanPotongan(A, pot, d, proses, fitur, timers) {
     selesaiSebelumTanggal: A.selesaiSebelumTanggal, getLatestProgress: A.getLatestProgress, getProgressOnDate: A.getProgressOnDate,
     sudahDisimpan100Pada: A.sudahDisimpan100Pada, getFlatOperatorIds: A.getFlatOperatorIds, getRelevantProsesForKode: A.getRelevantProsesForKode,
     getBestProgressMap: A.getBestProgressMap, computeProsesStatus: A.computeProsesStatus, alasanNotYet: A.alasanNotYet, getFirstCompletionDate: A.getFirstCompletionDate,
+    // (T2) status pipeline lewat peta status bertanda (uji sendiri: scripts/uji-tanda-urutan-t2.mjs)
+    petaStatusDenganTanda: A.petaStatusDenganTanda, petaDikecualikanGlobal: A.K.petaDikecualikanGlobal,
   }
   const rows = pot.loop(scope)
   return { kartu: rows.map((r) => ({ panelId: r.panelId, kode: r.kode, bertanda: !!r.bertanda })), chip: pot.chip(scope) }
@@ -496,10 +498,11 @@ async function jalankanUji(sumber, cetak) {
   if (vLama) {
     let bersih = true
     try {
-      const beda = execSync('git diff --name-only main -- src/components/KomponenPasangView.tsx src/components/RiwayatKerjaView.tsx src/components/ArsipSeksiView.tsx src/components/PengingatWiring.tsx src/lib/pengingatWiring.ts src/lib/usePengingatWiring.ts src/lib/panelHelpers.tsx src/components/ProsesAktifView.tsx', { cwd: AKAR, encoding: 'utf8' }).trim()
+      const beda = execSync('git diff --name-only main -- src/components/KomponenPasangView.tsx src/components/RiwayatKerjaView.tsx src/components/ArsipSeksiView.tsx src/components/PengingatWiring.tsx src/lib/pengingatWiring.ts src/lib/usePengingatWiring.ts src/components/ProsesAktifView.tsx', { cwd: AKAR, encoding: 'utf8' }).trim()
       bersih = beda === ''
     } catch { bersih = false }
-    cek('V10 tidak tersentuh: PASANG KOMPONEN, Riwayat, Arsip, Pengingat, panelHelpers, Proses Aktif', bersih)
+    // (T2, 30 Des 2026) panelHelpers.tsx dikeluarkan dari V10: T2 sengaja mengubahnya (dijaga scripts/uji-tanda-urutan-t2.mjs)
+    cek('V10 tidak tersentuh: PASANG KOMPONEN, Riwayat, Arsip, Pengingat, Proses Aktif', bersih)
   }
   return { lulus, gagal }
 }

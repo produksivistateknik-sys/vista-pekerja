@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { ALL_PROSES, KOMPONEN_PROSES_MAP } from "./panelTypes";
+import { kodeDikecualikan, PROSES_MEKANIK_TANDA, type PetaDikecualikan } from "./kodeDikecualikan";
 
 // QC TEST/PACKING itu proses whole-panel (penanda), bukan proses per-komponen - selalu relevan
 // apapun kode-nya. Cermin dari PROSES_TANPA_MAPPING_KOMPONEN di
@@ -67,14 +68,22 @@ export async function muatAturanUrutan(db:any):Promise<boolean>{
 }
 const relevanUrutan=(kode:string,tipe:string,proses:string,relevanSet:Set<string>,hasMappingSet:Set<string>)=>
   !hasMappingSet.has(`${kode}|${tipe}`)||relevanSet.has(`${kode}|${tipe}|${proses}`);
-const pendahuluKunci=(kode:string,tipe:string,proses:string,relevanSet:Set<string>,hasMappingSet:Set<string>):string|null=>{
+// (T2, 30 Des 2026) bertanda = proses mekanik yang ditandai admin utk kode ini (prosesMekanikBertanda). Sama dgn trigger
+// panels_validate_urutan_progres versi 20261230010000: proses yang dicek sendiri bertanda -> tidak dicap; pendahulu bertanda
+// dilewati -> kandidat relevan berikutnya. Kosong / tidak diberikan -> sama persis dgn sebelum T2.
+const pendahuluKunci=(kode:string,tipe:string,proses:string,relevanSet:Set<string>,hasMappingSet:Set<string>,bertanda?:ReadonlySet<string>|null):string|null=>{
   const r=ATURAN_URUTAN.find(x=>x.proses===proses&&x.mode==='kunci');
-  if(!r||!r.pendahulu.length||!relevanUrutan(kode,tipe,proses,relevanSet,hasMappingSet))return null;
-  return r.pendahulu.find(p=>relevanUrutan(kode,tipe,p,relevanSet,hasMappingSet))||null;
+  if(!r||!r.pendahulu.length||bertanda?.has(proses)||!relevanUrutan(kode,tipe,proses,relevanSet,hasMappingSet))return null;
+  return r.pendahulu.find(p=>relevanUrutan(kode,tipe,p,relevanSet,hasMappingSet)&&!bertanda?.has(p))||null;
 };
-// null = proses ini gak dicap (bukan pasangan 'kunci', proses pertama, atau gak relevan buat kode ini).
-export function getUrutanCap(kode:string,tipe:string,proses:string,progress:any,relevanSet:Set<string>,hasMappingSet:Set<string>):{prosesSebelum:string;pctSebelum:number}|null{
-  const a=pendahuluKunci(kode,tipe,proses,relevanSet,hasMappingSet);
+// Himpunan proses mekanik (PROSES_MEKANIK_TANDA) yang bertanda aktif utk panel x kode (per kode; '*' mekanik diabaikan peta,
+// server menolaknya lewat CHECK). Peta kosong (flag mati / belum termuat) -> himpunan kosong.
+export function prosesMekanikBertanda(panelId:unknown,kode:string,petaTanda:PetaDikecualikan):Set<string>{
+  return new Set(PROSES_MEKANIK_TANDA.filter(p=>kodeDikecualikan(panelId,p,kode,petaTanda)));
+}
+// null = proses ini gak dicap (bukan pasangan 'kunci', proses pertama, gak relevan buat kode ini, atau bertanda).
+export function getUrutanCap(kode:string,tipe:string,proses:string,progress:any,relevanSet:Set<string>,hasMappingSet:Set<string>,bertanda?:ReadonlySet<string>|null):{prosesSebelum:string;pctSebelum:number}|null{
+  const a=pendahuluKunci(kode,tipe,proses,relevanSet,hasMappingSet,bertanda);
   return a?{prosesSebelum:a,pctSebelum:Number(progress?.[a])||0}:null;
 }
 // Qty terbesar yang pct-nya (rumus SAMA PERSIS updateQtyProses: round(qty/qtyKomp*100), maks 100)
@@ -87,10 +96,11 @@ export function maxQtyUntukPct(qtyKomp:number,pctMaks:number):number{
 // Batas BAWAH (29 Sep 2026, digeneralisasi 22 Okt 2026) - pasangan dari getUrutanCap, trigger yang SAMA: proses ini
 // gak boleh DI BAWAH proses sesudahnya yang dikunci ke proses ini (mis. koreksi turun RENDAM di bawah PAINTING).
 // Kalau beberapa proses sesudah (mis. tidak ada), diambil yang persennya tertinggi. null = tidak membatasi.
-export function getUrutanFloor(kode:string,tipe:string,proses:string,progress:any,relevanSet:Set<string>,hasMappingSet:Set<string>):{prosesSesudah:string;pctSesudah:number}|null{
+export function getUrutanFloor(kode:string,tipe:string,proses:string,progress:any,relevanSet:Set<string>,hasMappingSet:Set<string>,bertanda?:ReadonlySet<string>|null):{prosesSesudah:string;pctSesudah:number}|null{
   let hasil:{prosesSesudah:string;pctSesudah:number}|null=null;
+  if(bertanda?.has(proses))return null; // (T2) proses ini sendiri bertanda: bukan pendahulu siapa pun (trigger melewatinya)
   for(const r of ATURAN_URUTAN){
-    if(r.mode!=='kunci'||pendahuluKunci(kode,tipe,r.proses,relevanSet,hasMappingSet)!==proses)continue;
+    if(r.mode!=='kunci'||pendahuluKunci(kode,tipe,r.proses,relevanSet,hasMappingSet,bertanda)!==proses)continue;
     const pct=Number(progress?.[r.proses])||0;
     if(pct>0&&(!hasil||pct>hasil.pctSesudah))hasil={prosesSesudah:r.proses,pctSesudah:pct};
   }
@@ -336,6 +346,22 @@ export function alasanNotYet(progressMap:Record<string,number>|undefined|null,pr
   const sebelum=prosesGerbangStatus(proses,relevantProses);
   if(!sebelum)return null;
   return `Tunggu ${sebelum} minimal ${PROSES_STATUS_GATE_PCT}% (sekarang ${Math.round(progressMap?.[sebelum]||0)}%)`;
+}
+
+// (T2, 30 Des 2026) Peta progres KHUSUS penghitung status (computeProsesStatus / alasanNotYet): proses mekanik (POTONG..RAKIT,
+// PROSES_MEKANIK_TANDA) yang ditandai admin "tidak diperlukan / tidak dipakai" utk kode ini dianggap 100 - supaya proses
+// SESUDAHNYA tidak macet NOT YET menunggu pekerjaan yang tidak ada. BUKAN utk progres / persen tampilan. Tidak menghitung
+// relevansi sendiri. Tanpa tanda -> mengembalikan peta YANG SAMA (referensi sama) -> status identik dgn sebelum T2.
+// Admin & operator memakai fungsi yang sama (dijaga npm run cek:cermin).
+export function petaStatusDenganTanda(progressMap:Record<string,number>|undefined|null,panelId:unknown,kode:string,petaTanda:PetaDikecualikan):Record<string,number>|undefined|null{
+  let hasil:Record<string,number>|undefined|null=progressMap;
+  for(const p of PROSES_MEKANIK_TANDA){
+    if(!kodeDikecualikan(panelId,p,kode,petaTanda))continue;
+    const salin:Record<string,number>=hasil===progressMap?{...(progressMap||{})}:(hasil as Record<string,number>);
+    salin[p]=100;
+    hasil=salin;
+  }
+  return hasil;
 }
 // Status cascading ANTAR TAHAP di dalam BUSBAR sendiri (Fabrikasi->Plating->Heat-Shrink->Pasang) -
 // LEVEL BEDA dari computeProsesStatus() di atas (yang gating antar PROSES, dan BUSBAR di situ

@@ -14,6 +14,9 @@ export type PetaDikecualikan = Map<string, Set<string>>
 
 export const KODE_SELURUH_PROSES = '*'
 export const PROSES_BOLEH_SEMUA: readonly string[] = ['BUSBAR', 'WIRING CONTROL', 'WIRING POWER']
+// (T2, 30 Des 2026) 7 proses mekanik yang bisa ditandai PER KODE - SALINAN vista-teknik PROSES_MEKANIK_TANDA (= c_mekanik di
+// _pks_cek & trigger panels_validate_urutan_progres migrasi 20261230010000). Ubah bersamaan.
+export const PROSES_MEKANIK_TANDA: readonly string[] = ['POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING', 'RAKIT']
 
 const kunci = (panelId: unknown, proses: string) => `${Number(panelId)}|${proses}`
 
