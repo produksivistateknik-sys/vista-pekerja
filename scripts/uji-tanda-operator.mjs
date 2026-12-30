@@ -533,15 +533,21 @@ async function jalankanUji(sumber, cetak) {
     // (T4, temuan ui-reviewer) toolbar POTONG & RENDAM/PAINTING saat SEMUA kartu terkumpul bertanda
     const sbB = potong(sumber.view, 'const semuaBertanda=', 'semuaBertanda')
     cek('E4 (T4) semuaBertanda: hanya bila semua kartu terlihat bertanda; tanpa tanda / kosong / campuran -> false', !!sbB
-      && sbB({ visibleRows: [{ bertanda: true }, { bertanda: true }] }) === true && sbB({ visibleRows: [] }) === false
-      && sbB({ visibleRows: [{ bertanda: true }, { kode: 'x' }] }) === false && sbB({ visibleRows: [{ kode: 'x' }] }) === false)
+      && sbB({ proses: 'POTONG', selectedKomponen: { POTONG_1: ['a'] }, visibleRows: [{ panelId: 1, kode: 'a', bertanda: true }, { panelId: 1, kode: 'b', bertanda: true }] }) === true
+      && sbB({ proses: 'POTONG', selectedKomponen: {}, visibleRows: [] }) === false
+      && sbB({ proses: 'POTONG', selectedKomponen: { POTONG_1: ['a', 'x'] }, visibleRows: [{ panelId: 1, kode: 'a', bertanda: true }, { panelId: 1, kode: 'x' }] }) === false
+      && sbB({ proses: 'POTONG', selectedKomponen: { POTONG_1: ['x'] }, visibleRows: [{ panelId: 1, kode: 'x' }] }) === false)
+    cek('E4b (T4, M3) kartu bertanda ber-timer yang TIDAK dikumpulkan (belum pilih apa pun) -> bukan semuaBertanda', !!sbB
+      && sbB({ proses: 'RENDAM', selectedKomponen: {}, visibleRows: [{ panelId: 1, kode: 'a', bertanda: true }] }) === false
+      && sbB({ proses: 'RENDAM', selectedKomponen: { POTONG_1: ['a'] }, visibleRows: [{ panelId: 1, kode: 'a', bertanda: true }] }) === false)
     const vv = sumber.view
     cek('E5 (T4) POTONG: Mulai & Simpan nonaktif + keterangan saat semua bertanda; gaya tanpa tanda sama dgn main',
       vv.includes('<button disabled={mulaiPotongNonaktif} onClick={()=>adaTimerJalanPotong?bulkStopDesktop(') && vv.includes('const mulaiPotongNonaktif=semuaBertanda&&!adaTimerJalanPotong;')
       && vv.includes('<button disabled={semuaBertanda} onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}') && vv.includes('{semuaBertanda&&<div style={{flexBasis:"100%",')
       && vv.includes('style={{display:"flex",gap:8,...(semuaBertanda?{flexWrap:"wrap" as const}:{})}}>'))
     cek('E6 (T4) RENDAM/PAINTING: pesan "Not Yet" tidak muncul bila semua bertanda; diganti pesan tanda admin',
-      vv.includes('{bulkTargetRows.length===0&&visibleRows.length>0&&!semuaBertanda&&(') && (vv.match(/\{PESAN_SEMUA_BERTANDA\}/g) || []).length === 2)
+      vv.includes('{bulkTargetRows.length===0&&visibleRows.length>0&&!semuaBertanda&&(') && (vv.match(/\{PESAN_SEMUA_BERTANDA\}/g) || []).length === 2
+      && vv.split('<button disabled={semuaBertanda} onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}').length === 3)
     cek('E3 (T4) muat ulang tanda dari event timer: semua proses PROSES_TANDA_OPERATOR (bukan daftar sendiri)', sumber.view.includes('if(FITUR_TIDAK_DIPERLUKAN&&row?.panel_id&&PROSES_TANDA_OPERATOR.includes(row.proses)){') && !sumber.view.includes('["BUSBAR","WIRING CONTROL","WIRING POWER"].includes(row.proses)'))
   }
 
@@ -666,6 +672,8 @@ const MUTASI = [
   ['kode', 'T4: daftar mekanik vista-pekerja beda dgn vista-teknik', `['POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING', 'RAKIT']`, `['POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING']`],
   ['view', 'T4: popup bisa memilih kartu bertanda', `const tampilDiPopup=(r:any)=>!r.bertanda&&(`, `const tampilDiPopup=(r:any)=>(`],
   ['view', 'T4: semuaBertanda = ada satu bertanda', `visibleRows.every((r)=>r.bertanda)`, `visibleRows.some((r)=>r.bertanda)`],
+  ['view', 'T4 M3: semuaBertanda tanpa syarat dikumpulkan', '&&visibleRows.some((r)=>(selectedKomponen[`${proses}_${r.panelId}`]||[]).includes(r.kode));', ';'],
+  ['view', 'T4 K4: Simpan RENDAM/PAINTING tidak dinonaktifkan', '<button disabled={semuaBertanda} onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}\n          style={{minHeight:48,', '<button onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}\n          style={{minHeight:48,'],
   ['view', 'T4: Mulai POTONG tidak dinonaktifkan', `<button disabled={mulaiPotongNonaktif} onClick=`, `<button onClick=`],
   ['view', 'T4: pesan Not Yet tetap saat semua bertanda', `visibleRows.length>0&&!semuaBertanda&&(`, `visibleRows.length>0&&(`],
   ['view', 'T4: muat ulang tanda hanya BUSBAR/WIRING', `PROSES_TANDA_OPERATOR.includes(row.proses)){`, `["BUSBAR","WIRING CONTROL","WIRING POWER"].includes(row.proses)){`],

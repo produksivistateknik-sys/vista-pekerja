@@ -3486,7 +3486,9 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
     const adaTimerJalanPotong=potongTimerInfo.ada;
     // (T4) semua kartu terkumpul bertanda admin (flag nyala; kartu hanya "hentikan timer") -> tombol massal tanpa target dinonaktifkan
     // + keterangan (dulu "▶ Mulai" aktif tanpa efek). Flag mati / tanpa tanda -> false -> tampilan sama persis.
-    const semuaBertanda=visibleRows.length>0&&visibleRows.every((r)=>r.bertanda);
+    // (T4, temuan bug-detector M3) WAJIB ada kartu yang DIKUMPULKAN: kartu bertanda ber-timer tampil walau tidak dikumpulkan
+    // (visibleRowsPraStatus) - tanpa syarat ini toolbar ikut nonaktif padahal operator belum memilih apa pun.
+    const semuaBertanda=visibleRows.length>0&&visibleRows.every((r)=>r.bertanda)&&visibleRows.some((r)=>(selectedKomponen[`${proses}_${r.panelId}`]||[]).includes(r.kode));
     const mulaiPotongNonaktif=semuaBertanda&&!adaTimerJalanPotong;
     const bulkToolbarPotong=proses==="POTONG"?(
       <div key="bulk-toolbar-potong" style={{display:"flex",gap:8,...(semuaBertanda?{flexWrap:"wrap" as const}:{})}}>
@@ -3530,8 +3532,8 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             Semua komponen yang dikumpulkan masih <b>Not Yet</b> (proses sebelumnya belum jalan). Keluarkan lewat kartu jenis komponen di atas - hapus centangnya.
           </div>
         )}
-        <button onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}
-          style={{minHeight:48,padding:"10px",borderRadius:10,border:"none",background:WARNA.aksen,color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer"}}>
+        <button disabled={semuaBertanda} onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}
+          style={{minHeight:48,padding:"10px",borderRadius:10,border:"none",background:semuaBertanda?"#94a3b8":WARNA.aksen,color:"#fff",fontWeight:700,fontSize:13,cursor:semuaBertanda?"not-allowed":"pointer"}}>
           💾 Simpan Progress
         </button>
         {bulkAssignProses===proses&&(
