@@ -34,7 +34,7 @@ async function bundel(sumber) {
         return null
       },
       load(id) {
-        if (id === 'masuk-uji') return `export * from ${JSON.stringify(SRC('lib/tandaOperator.ts'))}; export * as K from ${JSON.stringify(SRC('lib/kodeDikecualikan.ts'))}; export * as M from ${JSON.stringify(SRC('lib/muatKodeDikecualikan.ts'))}; export { selesaiSebelumTanggal, getLatestProgress, getProgressOnDate, sudahDisimpan100Pada, getFlatOperatorIds, getRelevantProsesForKode, getBestProgressMap, computeProsesStatus, alasanNotYet, getFirstCompletionDate, petaStatusDenganTanda } from ${JSON.stringify(SRC('lib/panelHelpers.tsx'))};`
+        if (id === 'masuk-uji') return `export * from ${JSON.stringify(SRC('lib/tandaOperator.ts'))}; export * as K from ${JSON.stringify(SRC('lib/kodeDikecualikan.ts'))}; export * as M from ${JSON.stringify(SRC('lib/muatKodeDikecualikan.ts'))}; export { selesaiSebelumTanggal, getLatestProgress, getProgressOnDate, sudahDisimpan100Pada, getFlatOperatorIds, getRelevantProsesForKode, getBestProgressMap, computeProsesStatus, alasanNotYet, getFirstCompletionDate, petaStatusDenganTanda, relevanStatusDenganTanda } from ${JSON.stringify(SRC('lib/panelHelpers.tsx'))};`
         if (id === 'supabase-tiruan') return 'export const supabase = {}; export const supabaseUrl = ""; export const supabaseAnonKey = "";'
         const n = path.normalize(id)
         if (ganti[n] !== undefined) return ganti[n]
@@ -190,7 +190,7 @@ function jalankanPotongan(A, pot, d, proses, fitur, timers) {
     sudahDisimpan100Pada: A.sudahDisimpan100Pada, getFlatOperatorIds: A.getFlatOperatorIds, getRelevantProsesForKode: A.getRelevantProsesForKode,
     getBestProgressMap: A.getBestProgressMap, computeProsesStatus: A.computeProsesStatus, alasanNotYet: A.alasanNotYet, getFirstCompletionDate: A.getFirstCompletionDate,
     // (T2) status pipeline lewat peta status bertanda (uji sendiri: scripts/uji-tanda-urutan-t2.mjs)
-    petaStatusDenganTanda: A.petaStatusDenganTanda, petaDikecualikanGlobal: A.K.petaDikecualikanGlobal,
+    petaStatusDenganTanda: A.petaStatusDenganTanda, relevanStatusDenganTanda: A.relevanStatusDenganTanda, petaDikecualikanGlobal: A.K.petaDikecualikanGlobal,
   }
   const rows = pot.loop(scope)
   return { kartu: rows.map((r) => ({ panelId: r.panelId, kode: r.kode, bertanda: !!r.bertanda })), chip: pot.chip(scope) }

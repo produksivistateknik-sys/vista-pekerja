@@ -143,6 +143,31 @@ async function jalankan(B, L, diam) {
     cek(diuji > 20000, '(b) kasus kesetaraan trigger: ' + diuji)
     cek(beda === 0, `(b) cap/floor = trigger 20261230010000 (${beda} beda) ${contoh}`)
   }
+  // (b2) T2b: gerbang status = pendahulu getUrutanCap/trigger. Proses x progres 0: cap ada -> status NOT YET <=> pct pendahulu < 25
+  //      (tidak ada TO DO dgn batas qty 0); cap tidak ada (tanpa pendahulu tersisa) -> TO DO. Semua 128 kombinasi tanda.
+  {
+    let beda = 0, contoh = '', n = 0
+    for (let i = 0; i < 1500; i++) {
+      const d = data[i % data.length]
+      const tanda = new Set(MEK.filter(() => acak() < 0.3))
+      const petaT = B.KD.bangunPetaDikecualikan([...tanda].map((p) => ({ panel_id: d.pid, kode_komponen: d.kode, proses: p })))
+      const tandaSet = B.prosesMekanikBertanda(d.pid, d.kode, petaT)
+      const relList = d.mapping ? SEMUA.filter(relevan(d)) : undefined
+      for (const x of MEK) {
+        const prog = { ...Object.fromEntries(MEK.map((p) => [p, [0, 0, 10, 24, 25, 60, 100][Math.floor(acak() * 7)]])), [x]: 0 }
+        if (d.mapping && !relevanSet.has(`${d.kode}|${d.tipe}|${x}`)) continue
+        n++
+        const status = B.computeProsesStatus(B.petaStatusDenganTanda(prog, d.pid, d.kode, petaT, x), x, B.relevanStatusDenganTanda(relList, d.pid, d.kode, petaT, x))
+        // proses x yang bertanda sendiri: cap null (trigger melewatinya); statusnya tetap dari gerbang asli -> pembanding = cap
+        // dgn tanda x sendiri diabaikan
+        const tandaBanding = tandaSet.has(x) ? new Set([...tandaSet].filter((p) => p !== x)) : tandaSet
+        const cap = B.getUrutanCap(d.kode, d.tipe, x, prog, relevanSet, hasMappingSet, tandaBanding)
+        const harap = cap ? (cap.pctSebelum < 25 ? 'NOT YET' : 'TO DO') : (x === 'POTONG' || ![...MEK.slice(0, MEK.indexOf(x))].some((p) => (!d.mapping || relevanSet.has(`${d.kode}|${d.tipe}|${p}`)) && !tandaBanding.has(p)) ? 'TO DO' : '?')
+        if (status !== harap || (status === 'TO DO' && cap && cap.pctSebelum === 0)) { beda++; if (!contoh) contoh = j({ kode: d.kode, mapping: d.mapping, tanda: [...tanda], x, prog, status, cap }) }
+      }
+    }
+    cek(n > 3000 && beda === 0, `(b2) gerbang status = pendahulu getUrutanCap (${beda} beda dari ${n}) ${contoh}`)
+  }
   // (c) kasus
   {
     const T = (rows) => B.KD.bangunPetaDikecualikan(rows.map(([pid, kode, proses]) => ({ panel_id: pid, kode_komponen: kode, proses })))
@@ -168,14 +193,21 @@ async function jalankan(B, L, diam) {
     const tF = B.prosesMekanikBertanda(1, 'X', T([[1, 'X', 'FINISHING']]))
     cek(j(B.getUrutanCap('X', 'FS', 'RENDAM', terbalik, R, H, tF)) === j({ prosesSebelum: 'STEL', pctSebelum: 20 }), '(c) data terbalik + FINISHING bertanda: cap RENDAM = STEL')
     // status
-    const st = (p, t, pr = prog) => B.computeProsesStatus(B.petaStatusDenganTanda(pr, 1, 'X', t, p), p, MEK)
+    const st = (p, t, pr = prog) => B.computeProsesStatus(B.petaStatusDenganTanda(pr, 1, 'X', t, p), p, B.relevanStatusDenganTanda(MEK, 1, 'X', t, p))
+    cek(st('FINISHING', T([[1, 'X', 'STEL']]), { ...prog, BENDING: 0 }) === 'NOT YET' && j(B.getUrutanCap('X', 'FS', 'FINISHING', { ...prog, BENDING: 0 }, R, H, tS)) === j({ prosesSebelum: 'BENDING', pctSebelum: 0 }), '(c) STEL bertanda + BENDING 0: status NOT YET & cap BENDING 0 (konsisten)')
+    cek(st('FINISHING', T([[1, 'X', 'STEL']]), { ...prog, BENDING: 100 }) === 'TO DO', '(c) STEL bertanda + BENDING 100: TO DO')
+    const relP = [...MEK, 'PASANG KOMPONEN', 'WIRING CONTROL']
+    const stP = (p, t, pr) => B.computeProsesStatus(B.petaStatusDenganTanda(pr, 1, 'X', t, p), p, B.relevanStatusDenganTanda(relP, 1, 'X', t, p))
+    cek(stP('PASANG KOMPONEN', T([[1, 'X', 'RAKIT']]), { ...prog, RAKIT: 0 }) === 'TO DO' && stP('PASANG KOMPONEN', T([]), { ...prog, RAKIT: 0 }) === 'NOT YET', '(c) peringatan: RAKIT bertanda dianggap 100 -> PASANG KOMPONEN TO DO')
+    cek(stP('WIRING CONTROL', T([[1, 'X', 'RAKIT']]), { ...prog, RAKIT: 0 }) === 'TO DO', '(c) peringatan: pintasan WIRING -> RAKIT bertanda = TO DO')
+    cek(B.petaStatusDenganTanda(prog, 1, 'X', T([[1, 'X', 'STEL']]), 'FINISHING') === prog && B.relevanStatusDenganTanda(relP, 1, 'X', T([[1, 'X', 'RAKIT']]), 'PASANG KOMPONEN') === relP, '(c) proses kunci: peta tidak diubah; peringatan: daftar tidak diubah')
     cek(st('FINISHING', B.KD.bangunPetaDikecualikan([])) === 'NOT YET' && st('FINISHING', T([[1, 'X', 'STEL']])) === 'TO DO', '(c) status: STEL bertanda membuka FINISHING')
     cek(st('STEL', T([[1, 'X', 'STEL']]), { ...prog, STEL: 40 }) === 'IN PROGRESS' && st('STEL', T([[1, 'X', 'STEL']])) === 'TO DO', '(c) status proses sendiri bertanda = dari progres asli (bukan DONE)')
   }
   // (d) OperatorView
   if (!diam) {
     const OV = fs.readFileSync(path.join(AKAR, 'src/components/OperatorView.tsx'), 'utf8')
-    cek(/const petaStatus=petaStatusDenganTanda\(petaPipeline,panelId,kode,petaDikecualikanGlobal\(\),proses\);\s*\n\s*const pipelineStatus=computeProsesStatus\(petaStatus,proses,relevantProsesKode\);\s*\n\s*const alasanStatus=isBusbarKomp\?null:alasanNotYet\(petaStatus,proses,relevantProsesKode\);/.test(OV), '(d) OperatorView: status & alasan lewat petaStatusDenganTanda')
+    cek(/const petaStatus=petaStatusDenganTanda\(petaPipeline,panelId,kode,petaDikecualikanGlobal\(\),proses\);\s*\n\s*const relevanStatus=relevanStatusDenganTanda\(relevantProsesKode,panelId,kode,petaDikecualikanGlobal\(\),proses\);[^\n]*\n\s*const pipelineStatus=computeProsesStatus\(petaStatus,proses,relevanStatus\);\s*\n\s*const alasanStatus=isBusbarKomp\?null:alasanNotYet\(petaStatus,proses,relevanStatus\);/.test(OV), '(d) OperatorView: status & alasan lewat peta & daftar status')
     cek((OV.match(/prosesRelevanHasMapping,prosesMekanikBertanda\(panelId,kode,petaDikecualikanGlobal\(\)\)\)/g) || []).length === 2, '(d) OperatorView: cap & floor diberi prosesMekanikBertanda')
     const lain = OV.split('\n').filter((l) => /computeProsesStatus\(|alasanNotYet\(|getUrutanCap\(|getUrutanFloor\(/.test(l) && !/petaStatus|prosesMekanikBertanda|^\s*\/\//.test(l))
     cek(lain.length === 0, '(d) tidak ada pemanggil lain tanpa tanda: ' + j(lain))
@@ -195,7 +227,9 @@ if (MUTASI) {
     ['floor tidak mengoper tanda', 'pendahuluKunci(kode,tipe,r.proses,relevanSet,hasMappingSet,bertanda)!==proses', 'pendahuluKunci(kode,tipe,r.proses,relevanSet,hasMappingSet)!==proses'],
     ['himpunan tanda memuat semua proses', 'return new Set(PROSES_MEKANIK_TANDA.filter(p=>kodeDikecualikan(panelId,p,kode,petaTanda)));', 'return new Set(["BUSBAR",...PROSES_MEKANIK_TANDA].filter(p=>kodeDikecualikan(panelId,p,kode,petaTanda)||kodeDikecualikan(panelId,"BUSBAR",kode,petaTanda)));'],
     ['status: nilai 100 jadi 20', 'salin[p]=100;', 'salin[p]=20;'],
-    ['status: prosesDihitung diabaikan', 'if(p===prosesDihitung||!kodeDikecualikan(', 'if(!kodeDikecualikan('],
+    ['status: pendahulu bertanda tidak dibuang', 'const hasil=dasar.filter(p=>!buang.includes(p));', 'const hasil=dasar;'],
+    ['status: proses kunci tetap diisi 100', 'if(prosesDihitung!==undefined&&PROSES_MEKANIK_TANDA.includes(prosesDihitung))return progressMap;\n', ''],
+    ['status: proses sendiri ikut dibuang', 'p!==prosesDihitung&&kodeDikecualikan(panelId,p,kode,petaTanda)', 'kodeDikecualikan(panelId,p,kode,petaTanda)'],
   ]
   for (const [nama, a, b] of MUT) {
     if (SUMBER.split(a).length !== 2) { console.log('  MUTASI TIDAK TERPASANG:', nama); lolos++; continue }

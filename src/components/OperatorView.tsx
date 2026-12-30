@@ -32,7 +32,7 @@ import {
   getUrutanTahapBusbar, hitungProgressBusbarGabungan, getFlatOperatorIds, getProgressOnDate, selesaiSebelumTanggal,
   daftarKoreksiRiwayat, entriRiwayatAktif, sudahDisimpan100Pada,
   getLatestProgress, getFirstCompletionDate, pColor, pBg, renderNamaKomponen,
-  computeProsesStatus, alasanNotYet, petaStatusDenganTanda, computeBusbarTahapStatus, getBusbarCapTahap, getRelevantProsesForKode, getBestProgressMap, type ProsesStatus,
+  computeProsesStatus, alasanNotYet, petaStatusDenganTanda, relevanStatusDenganTanda, computeBusbarTahapStatus, getBusbarCapTahap, getRelevantProsesForKode, getBestProgressMap, type ProsesStatus,
   isKomponenTahapPasang, getUrutanCap, maxQtyUntukPct, getUrutanFloor, minQtyUntukPct, muatAturanUrutan, prosesMekanikBertanda,
 } from "../lib/panelHelpers";
 import { STATUS_TUGAS_NP } from "../lib/progressHelpers";
@@ -2719,8 +2719,9 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             const petaPipeline=getBestProgressMap(cl);
             // (T2) peta khusus status: proses mekanik bertanda admin = 100 (flag mati -> peta tanda kosong -> peta sama)
             const petaStatus=petaStatusDenganTanda(petaPipeline,panelId,kode,petaDikecualikanGlobal(),proses);
-            const pipelineStatus=computeProsesStatus(petaStatus,proses,relevantProsesKode);
-            const alasanStatus=isBusbarKomp?null:alasanNotYet(petaStatus,proses,relevantProsesKode);
+            const relevanStatus=relevanStatusDenganTanda(relevantProsesKode,panelId,kode,petaDikecualikanGlobal(),proses); // (T2b) = pendahulu getUrutanCap
+            const pipelineStatus=computeProsesStatus(petaStatus,proses,relevanStatus);
+            const alasanStatus=isBusbarKomp?null:alasanNotYet(petaStatus,proses,relevanStatus);
             rows.push({task,panel,panelId,item:item||busbarItem,kode,qtyKomp,qtyProses,pct,priColor,ki,wpDef,
               isFirst:ki===0,rowCount:(task.komponen||[]).length,isBusbar:isBusbarKomp,
               aktualSelesai:getFirstCompletionDate(cl,proses),sudahDisimpan100,sudahPernahMulai,pipelineStatus,alasanStatus,
