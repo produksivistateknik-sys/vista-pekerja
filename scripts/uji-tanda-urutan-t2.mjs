@@ -20,7 +20,7 @@ const AKAR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const argumen = process.argv.slice(2)
 const MUTASI = argumen.includes('--mutasi')
 const basis = argumen.find((x) => !x.startsWith('--')) || 'a74ccec'
-if (!/^[\w./-]+$/.test(basis)) { console.log('basis tidak sah (hanya huruf, angka, . / - _): ' + basis); process.exit(2) } // disisipkan ke perintah shell
+if (!/^\w[\w./-]*$/.test(basis)) { console.log('basis tidak sah (hanya huruf, angka, . / - _): ' + basis); process.exit(2) } // disisipkan ke perintah shell
 const CACHE = path.join(AKAR, 'node_modules', '.cache', 'uji-tanda-urutan-t2')
 const LAMA = path.join(CACHE, 'lama')
 fs.rmSync(LAMA, { recursive: true, force: true }); fs.mkdirSync(LAMA, { recursive: true })

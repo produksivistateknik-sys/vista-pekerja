@@ -9,7 +9,7 @@ import { namaKanalUnik, pantauStatusKanal } from "../lib/jedaGabung";
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari, SEMUA_TAHAP } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 // (Rilis B1, 30 Des 2026) tanda "tidak diperlukan" admin - semua di balik FITUR_TIDAK_DIPERLUKAN (flag Vite, default mati)
-import { FITUR_TIDAK_DIPERLUKAN, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
+import { FITUR_TIDAK_DIPERLUKAN, PROSES_TANDA_OPERATOR, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
 import { kodeDikecualikan, petaDikecualikanGlobal } from "../lib/kodeDikecualikan";
 import { muatKodeDikecualikanTerurut } from "../lib/muatKodeDikecualikan";
 import { useVersiDikecualikan } from "../lib/useVersiDikecualikan";
@@ -693,7 +693,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
         else refreshTimerData(); // fallback: DELETE tanpa REPLICA IDENTITY FULL cuma bawa id, gak cukup buat targeted query
         // (Rilis B1) tanda baru dari admin menutup timer -> event ini; muat ulang tanda (ditunda 1,5 dtk, hanya panel tugas ini -
         // kanal ini tanpa filter, event timer seluruh pabrik ikut masuk).
-        if(FITUR_TIDAK_DIPERLUKAN&&row?.panel_id&&["BUSBAR","WIRING CONTROL","WIRING POWER"].includes(row.proses)){
+        if(FITUR_TIDAK_DIPERLUKAN&&row?.panel_id&&PROSES_TANDA_OPERATOR.includes(row.proses)){ // (T4) + 7 proses mekanik
           const ids=panelIdsRenhar(renharRef.current);
           if(ids.some((id)=>Number(id)===Number(row.panel_id))){
             if(tundaMuatTandaRef.current)clearTimeout(tundaMuatTandaRef.current);
@@ -1143,7 +1143,7 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     // (12 Nov 2026, keputusan user) hari kerja berganti & shift belum dipilih ulang -> timer baru ditahan (banner di atas).
     if(tahanTimerBaru(wsKey))return;
     // (Rilis B1) komponen bertanda "tidak diperlukan" admin tidak bisa dimulai - cek SERVER saat klik (BUSBAR dgn tahap ikut;
-    // proses lain tanpa query). Cek gagal: WIRING ditolak (pesan koneksi), BUSBAR tetap boleh. Pesan dibatasi 5 dtk.
+    // T4: + 7 proses mekanik; proses lain tanpa query). Cek gagal: WIRING ditolak (pesan koneksi), BUSBAR & mekanik tetap boleh. Pesan dibatasi 5 dtk.
     // (B1.1 M1 / B1.2 K-1,K-2) selama cek (tanda maks 4 dtk lib/tandaOperator BATAS_CEK_TANDA_MS, lalu cekMulaiWiring) tombol
     // kartu ini "..." & nonaktif lewat loading PER KARTU (cekMulaiKartu), dilepas SESUDAH cekMulaiWiring selesai - setelah
     // timerLoading lama terpasang, jadi tidak ada jeda tombol aktif. (K4) ditolak karena tanda -> peta tanda dimuat ulang.
@@ -2560,7 +2560,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
           if(!tasks.length)return null;
           // Komponen yang selesai SEBELUM viewDate tidak dihitung (sama dgn daftar kartu - 21 Okt 2026).
           const bukanSisaSelesai=(panel:any,k:string)=>pr==="BUSBAR"||!selesaiSebelumTanggal(panel?.checklist?.[k],pr,viewDate);
-          // (Rilis B1.1) rumus chip LAMA apa adanya; hanya kode bertanda admin (BUSBAR/WIRING, flag nyala) yang dikurangi
+          // (Rilis B1.1) rumus chip LAMA apa adanya; hanya kode bertanda admin (PROSES_TANDA_OPERATOR, flag nyala) yang dikurangi
           // (lib/tandaOperator kodeBertandaOperator - predikat sama dgn loop kartu). Flag mati / tanpa tanda -> angka sama persis.
           const bukanBertandaChip=(t:{panel_id?:number;panelId?:number},k:string)=>!kodeBertandaOperator(t.panel_id||t.panelId,pr,k,FITUR_TIDAK_DIPERLUKAN);
           const totalKomp=tasks.reduce((a:number,t:any)=>{
@@ -2836,9 +2836,11 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
         // Isi popup pilih komponen/panel ikut tab status aktif (dulu cuma BUSBAR, fix 2 Sep 2026 -
         // sekarang semua proses): yang UDAH dikumpulkan tetap kelihatan apapun tab-nya, sisanya
         // cuma yang statusnya cocok tab. Konsisten dgn kartu grup (chipSourceRows) yang diklik.
-        const tampilDiPopup=(r:any)=>statusFilter==="ALL"
+        // (T4) kartu bertanda admin (masih ber-timer) bukan pekerjaan -> tidak bisa dipilih di popup (hanya Selesai di kartunya).
+        // Flag mati / tanpa tanda -> r.bertanda tidak pernah ada -> sama persis.
+        const tampilDiPopup=(r:any)=>!r.bertanda&&(statusFilter==="ALL"
           ||(selectedKomponen[`${proses}_${r.panelId}`]||[]).includes(r.kode)
-          ||r.pipelineStatus===statusFilter;
+          ||r.pipelineStatus===statusFilter);
       const isWiringProses=["WIRING CONTROL","WIRING POWER"].includes(proses);
       // Proses yang operatornya dipilih per-kartu individual (bukan bulk satu grup sekaligus) -
       // WIRING udah dari revisi sebelumnya, RAKIT/PASANG KOMPONEN nyusul sekarang. Dipisah dari

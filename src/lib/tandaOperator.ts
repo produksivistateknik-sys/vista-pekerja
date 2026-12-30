@@ -6,16 +6,18 @@
 //   - pesanTandaDitolak: pesan penolakan dibatasi frekuensinya (Mulai massal memanggil berulang).
 // Semua di balik flag Vite VITE_FITUR_TIDAK_DIPERLUKAN === '1' (default MATI). Flag mati -> keadaanBarisTugas sama persis
 // dgn aturan lama loop kartu (BOM, qty > 0, selesai sebelum tanggal kartu) dan tidak ada query tambahan.
-// Hanya proses BUSBAR / WIRING CONTROL / WIRING POWER (satu-satunya proses yang bisa ditandai server). Tahap "WIRING" milik
-// PASANG KOMPONEN (KomponenPasangView) BUKAN proses WIRING dan tidak tersentuh.
+// Proses: BUSBAR / WIRING CONTROL / WIRING POWER + (T4, 30 Des 2026) 7 proses mekanik POTONG..RAKIT per kode (PROSES_MEKANIK_TANDA,
+// server _pks_cek migrasi 20261230010000). PASANG KOMPONEN TIDAK (server belum menerima); tahap "WIRING" milik PASANG KOMPONEN
+// (KomponenPasangView) BUKAN proses WIRING dan tidak tersentuh.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { selesaiSebelumTanggal } from './panelHelpers'
-import { bangunPetaDikecualikan, kodeDikecualikan, petaDikecualikanGlobal, type PetaDikecualikan } from './kodeDikecualikan'
+import { bangunPetaDikecualikan, kodeDikecualikan, petaDikecualikanGlobal, PROSES_BOLEH_SEMUA, PROSES_MEKANIK_TANDA, type PetaDikecualikan } from './kodeDikecualikan'
 
 // import.meta.env tidak ada di Node (uji) -> optional chaining; Vite mengganti nilainya saat build.
 export const FITUR_TIDAK_DIPERLUKAN: boolean = (import.meta as any).env?.VITE_FITUR_TIDAK_DIPERLUKAN === '1'
 
-export const PROSES_TANDA_OPERATOR: readonly string[] = ['BUSBAR', 'WIRING CONTROL', 'WIRING POWER']
+// (T4) = proses yang bisa ditandai server: BUSBAR/WIRING (PROSES_BOLEH_SEMUA) + 7 proses mekanik (PROSES_MEKANIK_TANDA). Tidak disalin ulang.
+export const PROSES_TANDA_OPERATOR: readonly string[] = [...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA]
 export const PROSES_TANDA_WIRING: readonly string[] = ['WIRING CONTROL', 'WIRING POWER']
 export const LABEL_KARTU_BERTANDA = 'Tidak diperlukan (admin) - hentikan timer'
 export const PESAN_TANDA_BELUM_TERMUAT = 'Tanda admin belum termuat - kartu ditampilkan seperti biasa.'
@@ -36,7 +38,7 @@ export function keadaanBarisTugas(a: { panel: any; panelId: unknown; kode: strin
   return 'tampil'
 }
 
-// SATU predikat "bertanda utk operator" (B1.1): flag nyala + proses BUSBAR/WIRING + kode bertanda (per kode atau '*').
+// SATU predikat "bertanda utk operator" (B1.1): flag nyala + proses PROSES_TANDA_OPERATOR + kode bertanda (per kode atau '*').
 // Dipakai loop kartu (lewat keadaanBarisTugas), chip statistik, dan popup pilih komponen. Flag mati / tanpa tanda -> false.
 export function kodeBertandaOperator(panelId: unknown, proses: string, kode: string, fitur: boolean, peta?: PetaDikecualikan): boolean {
   return fitur && PROSES_TANDA_OPERATOR.includes(proses) && kodeDikecualikan(panelId, proses, kode, peta ?? petaDikecualikanGlobal())
@@ -55,7 +57,7 @@ export function tahapTimerBerjalan(timers: any[] | null | undefined, panelId: un
 
 // ── penjaga tombol Mulai ──────────────────────────────────────────────────────────────────────────────
 export type HasilCekTanda = 'boleh' | 'bertanda' | 'gagal'
-// (B1.1 M1) batas waktu cek server: lewat -> 'gagal' (WIRING ditolak dgn pesan koneksi, BUSBAR boleh). Pola sama dgn
+// (B1.1 M1) batas waktu cek server: lewat -> 'gagal' (WIRING ditolak dgn pesan koneksi, BUSBAR & 7 proses mekanik boleh). Pola sama dgn
 // withTimeout lib/koneksi.ts (fungsi itu tidak diekspor); timer dibersihkan supaya tidak menahan apa pun.
 export const BATAS_CEK_TANDA_MS = 4000
 function denganBatasWaktu<T>(p: PromiseLike<T>, ms: number): Promise<T> {
@@ -81,8 +83,9 @@ const cacheCek = new Map<string, { t: number; p: Promise<HasilCekTanda> }>()
 export function _resetCacheTanda(): void { cacheCek.clear(); terakhirPesan.clear() }
 
 export type PutusanMulai = { boleh: true } | { boleh: false; alasan: 'bertanda' | 'koneksi' }
-// Proses di luar BUSBAR/WIRING -> boleh tanpa query. Peta lokal sudah bertanda -> tolak tanpa query. Selain itu cek server:
-// bertanda -> tolak; gagal -> WIRING ditolak (pesan koneksi), proses lain (BUSBAR) tetap boleh dimulai.
+// Proses di luar PROSES_TANDA_OPERATOR (mis. PASANG KOMPONEN, QC TEST) -> boleh tanpa query. Peta lokal sudah bertanda -> tolak
+// tanpa query. Selain itu cek server (1 RPC per panel+kode+proses, disimpan 3 dtk): bertanda -> tolak; gagal -> WIRING ditolak
+// (pesan koneksi), proses lain (BUSBAR, T4: 7 proses mekanik) tetap boleh dimulai.
 export async function periksaMulaiTanda(db: any, panelId: number, kode: string, proses: string, o: { peta?: PetaDikecualikan; sekarang?: () => number; batasMs?: number } = {}): Promise<PutusanMulai> {
   if (!PROSES_TANDA_OPERATOR.includes(proses)) return { boleh: true }
   if (kodeDikecualikan(panelId, proses, kode, o.peta ?? petaDikecualikanGlobal())) return { boleh: false, alasan: 'bertanda' }

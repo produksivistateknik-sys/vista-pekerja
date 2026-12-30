@@ -11,6 +11,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { rolldown } from 'rolldown'
 import ts from 'typescript'
 
+// (T4) 7 proses mekanik yang kini juga dihormati operator (per kode; '*' diabaikan)
+const MEK = ['POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING', 'RAKIT']
+const PROSES_UJI = ['WIRING CONTROL', 'WIRING POWER', 'BUSBAR', ...MEK]
 const AKAR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC = (p) => path.join(AKAR, 'src', p)
 const baca = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
@@ -99,10 +102,11 @@ function dataSintetis(benih, nPanel = 60) {
       const pbd = {}
       if (r() < 0.4) pbd['WIRING CONTROL'] = { [r() < 0.5 ? '2026-12-28' : TGL]: r() < 0.5 ? 100 : 40 }
       if (r() < 0.3) pbd['WIRING POWER'] = { '2026-12-29': 100 }
+      for (const p of MEK) if (r() < 0.25) pbd[p] = { [r() < 0.5 ? '2026-12-28' : TGL]: r() < 0.5 ? 100 : 40 } // (T4)
       checklist[k] = { qty: qtys[Math.floor(r() * qtys.length)], progress: { 'WIRING CONTROL': r() < 0.3 ? 100 : 0, BUSBAR: r() < 0.3 ? 100 : 10 }, progressByDate: pbd, qtyProses: {}, qtyProsesByDate: {}, progressHistory: [] }
     }
     panelsMap[i] = { id: i, nama: 'P' + i, tipe: r() < 0.1 ? 'TANPA_CFG' : 'FS', checklist }
-    for (const proses of ['WIRING CONTROL', 'WIRING POWER', 'BUSBAR', 'POTONG']) {
+    for (const proses of PROSES_UJI) {
       const asal = proses === 'BUSBAR' ? busbar : kodes
       const komponen = asal.filter(() => r() < 0.6)
       if (r() < 0.2) komponen.push('__wiring_2org_3')
@@ -114,14 +118,14 @@ function dataSintetis(benih, nPanel = 60) {
   const getEffCfg = (tipe) => (tipe === 'FS' ? cfg : null)
   return { panelsMap, tasks, getEffCfg, kodes, busbar }
 }
-// Tanda acak (per kode & '*') utk BUSBAR / WIRING + baris proses lain yang WAJIB diabaikan.
+// Tanda acak (per kode & '*') utk BUSBAR / WIRING / (T4) 7 proses mekanik per kode; '*' mekanik & PASANG KOMPONEN WAJIB diabaikan.
 function tandaSintetis(benih, nPanel = 60) {
   const r = acak(benih * 7 + 3)
   const rows = []
   for (let i = 1; i <= nPanel; i++) {
-    for (const proses of ['WIRING CONTROL', 'WIRING POWER', 'BUSBAR', 'POTONG']) {
+    for (const proses of [...PROSES_UJI, 'PASANG KOMPONEN']) {
       if (r() < 0.08) rows.push({ panel_id: i, kode_komponen: '*', proses, status: 'tidak_diperlukan' })
-      for (const k of ['FS.4', 'FS.13', 'WM.2', 'LINE', 'GROUND']) if (r() < 0.15) rows.push({ panel_id: i, kode_komponen: k, proses, status: 'tidak_dipakai' })
+      for (const k of ['FS.4', 'FS.5', 'FS.13', 'WM.2', 'F3B.2', 'LINE', 'GROUND']) if (r() < 0.15) rows.push({ panel_id: i, kode_komponen: k, proses, status: 'tidak_dipakai' })
     }
   }
   return rows
@@ -221,7 +225,15 @@ async function jalankanUji(sumber, cetak) {
   try {
     // F. flag & bentuk dasar
     cek('F1 flag default mati (tanpa VITE_FITUR_TIDAK_DIPERLUKAN)', A.FITUR_TIDAK_DIPERLUKAN === false)
-    cek('F2 proses tanda = BUSBAR + WIRING saja', JSON.stringify([...A.PROSES_TANDA_OPERATOR].sort()) === JSON.stringify(['BUSBAR', 'WIRING CONTROL', 'WIRING POWER']))
+    cek('F2 (T4) proses tanda = BUSBAR + WIRING + 7 proses mekanik (tanpa PASANG KOMPONEN)', JSON.stringify([...A.PROSES_TANDA_OPERATOR]) === JSON.stringify(['BUSBAR', 'WIRING CONTROL', 'WIRING POWER', ...MEK]) && !A.PROSES_TANDA_OPERATOR.includes('PASANG KOMPONEN'))
+    cek('F3 (T4) PROSES_TANDA_OPERATOR dibentuk dari konstanta kodeDikecualikan (tidak disalin)', sumber.tanda.includes('PROSES_TANDA_OPERATOR: readonly string[] = [...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA]') && JSON.stringify([...K.PROSES_MEKANIK_TANDA]) === JSON.stringify(MEK))
+    {
+      // (T4) daftar proses mekanik vista-pekerja SAMA dgn vista-teknik (dibaca dari berkas keduanya)
+      const fTeknik = path.resolve(AKAR, '..', 'vista-teknik', 'src', 'lib', 'kodeDikecualikan.ts')
+      const ambil = (t) => { const m = /export const PROSES_MEKANIK_TANDA: readonly string\[\] = (\[[^\]]*\])/.exec(t || ''); return m ? JSON.stringify(JSON.parse(m[1].replace(/'/g, '"'))) : null }
+      const dTeknik = fs.existsSync(fTeknik) ? ambil(baca(fTeknik)) : null, dPekerja = ambil(sumber.kode)
+      cek('F4 (T4) PROSES_MEKANIK_TANDA vista-pekerja = vista-teknik', !!dTeknik && dTeknik === dPekerja && dPekerja === JSON.stringify(MEK), `teknik ${dTeknik} pekerja ${dPekerja}`)
+    }
 
     // S. saringan baris
     const peta = K.bangunPetaDikecualikan([
@@ -230,7 +242,9 @@ async function jalankanUji(sumber, cetak) {
       { panel_id: 3, kode_komponen: 'LINE', proses: 'BUSBAR' },
       { panel_id: 4, kode_komponen: '*', proses: 'BUSBAR' },
       { panel_id: 5, kode_komponen: '*', proses: 'POTONG' }, // '*' proses lain diabaikan
-      { panel_id: 5, kode_komponen: 'FS.4', proses: 'POTONG' }, // per kode proses lain: operator tidak menyaring
+      { panel_id: 5, kode_komponen: 'FS.4', proses: 'POTONG' }, // (T4) per kode mekanik: DISARING
+      { panel_id: 5, kode_komponen: 'FS.4', proses: 'PASANG KOMPONEN' }, // PASANG KOMPONEN: tidak disaring
+      ...MEK.slice(1).map((p) => ({ panel_id: 6, kode_komponen: 'FS.5', proses: p })),
     ])
     const pnl = (id) => ({ id, tipe: 'FS', checklist: { 'FS.4': { qty: 2 }, 'FS.5': { qty: 1 }, LINE: {}, NETRAL: {} } })
     const kb = (id, kode, proses, fitur = true) => A.keadaanBarisTugas({ panel: pnl(id), panelId: id, kode, proses, viewDate: TGL, adaItem: true, fitur, peta })
@@ -240,7 +254,9 @@ async function jalankanUji(sumber, cetak) {
     cek("S4 WIRING '*' menandai semua kode", kb(2, 'FS.4', 'WIRING POWER') === 'bertanda' && kb(2, 'FS.5', 'WIRING POWER') === 'bertanda')
     cek('S5 BUSBAR per kode bertanda, kode lain tampil', kb(3, 'LINE', 'BUSBAR') === 'bertanda' && kb(3, 'NETRAL', 'BUSBAR') === 'tampil')
     cek("S6 BUSBAR '*' menandai semua kode", kb(4, 'LINE', 'BUSBAR') === 'bertanda' && kb(4, 'NETRAL', 'BUSBAR') === 'bertanda')
-    cek("S7 proses lain ('*' & per kode POTONG) tidak disaring", kb(5, 'FS.4', 'POTONG') === 'tampil')
+    cek("S7 (T4) POTONG per kode bertanda; '*' POTONG diabaikan (kode lain tampil)", kb(5, 'FS.4', 'POTONG') === 'bertanda' && kb(5, 'FS.5', 'POTONG') === 'tampil')
+    cek('S7b (T4) BENDING..RAKIT per kode bertanda; kode lain & panel lain tampil', MEK.slice(1).every((p) => kb(6, 'FS.5', p) === 'bertanda' && kb(6, 'FS.4', p) === 'tampil' && kb(5, 'FS.5', p) === 'tampil'))
+    cek('S7c (T4) PASANG KOMPONEN tidak disaring; flag mati: mekanik bertanda tetap tampil', kb(5, 'FS.4', 'PASANG KOMPONEN') === 'tampil' && kb(5, 'FS.4', 'POTONG', false) === 'tampil' && MEK.slice(1).every((p) => kb(6, 'FS.5', p, false) === 'tampil'))
     cek('S8 flag mati: bertanda tetap tampil', kb(1, 'FS.4', 'WIRING CONTROL', false) === 'tampil' && kb(4, 'LINE', 'BUSBAR', false) === 'tampil')
     cek('S9 peta global dipakai bila peta tidak diberikan', (() => { K.setPetaDikecualikanGlobal(peta); const h = A.keadaanBarisTugas({ panel: pnl(1), panelId: 1, kode: 'FS.4', proses: 'WIRING CONTROL', viewDate: TGL, adaItem: true, fitur: true }); K.setPetaDikecualikanGlobal(new Map()); return h === 'bertanda' })())
 
@@ -275,7 +291,7 @@ async function jalankanUji(sumber, cetak) {
         const d = dataSintetis(benih)
         const tanda = K.bangunPetaDikecualikan(tandaSintetis(benih))
         const timers = d.tasks.slice(0, 60).flatMap((t) => t.komponen.slice(0, 1).map((k) => ({ panel_id: t.panel_id, kode_komponen: k, proses: t.proses, selesai: null })))
-        for (const proses of ['WIRING CONTROL', 'WIRING POWER', 'BUSBAR', 'POTONG']) {
+        for (const proses of PROSES_UJI) {
           const jalan = (pot, fitur, peta) => { K.setPetaDikecualikanGlobal(peta); return jalankanPotongan(A, pot, d, proses, fitur, timers) }
           const lama = jalan(potMain, false, new Map())
           const mati = jalan(potBranch, false, tanda)
@@ -314,6 +330,19 @@ async function jalankanUji(sumber, cetak) {
     cek('T1 bertanda tanpa timer -> kartu hilang', tanpaTimer.length === 1 && tanpaTimer[0].kode === 'FS.5')
     cek('T2 bertanda + timer berjalan -> kartu tetap (bertanda)', denganTimer.length === 2 && denganTimer.find((k) => k.kode === 'FS.4')?.bertanda === true)
     cek('T3 timer sudah selesai -> kartu hilang', timerSelesai.length === 1)
+    {
+      // (T4) 7 proses mekanik (termasuk POTONG yang timernya di toolbar): bertanda + timer berjalan -> kartu bertanda (hentikan);
+      // tanpa timer -> hilang. Kode lain tetap kartu biasa.
+      const petaM = K.bangunPetaDikecualikan(MEK.map((p) => ({ panel_id: 1, kode_komponen: 'FS.4', proses: p })))
+      const ok = MEK.every((p) => {
+        const dM = { ...dT, tasks: [{ panel_id: 1, proses: p, komponen: ['FS.4', 'FS.5'] }] }
+        const tanpa = bangunKartu(A, dM, p, { fitur: true, peta: petaM })
+        const jalan = bangunKartu(A, dM, p, { fitur: true, peta: petaM, timers: [{ panel_id: 1, kode_komponen: 'FS.4', proses: p, selesai: null }] })
+        const mati = bangunKartu(A, dM, p, { fitur: false, peta: petaM })
+        return tanpa.length === 1 && tanpa[0].kode === 'FS.5' && jalan.length === 2 && jalan.find((k) => k.kode === 'FS.4')?.bertanda === true && !jalan.find((k) => k.kode === 'FS.5').bertanda && mati.length === 2 && mati.every((k) => !k.bertanda)
+      })
+      cek('T6 (T4) 7 proses mekanik: bertanda tanpa timer hilang, ber-timer -> kartu hentikan; flag mati = biasa', ok)
+    }
     cek('T4 timer proses lain tidak dihitung', !A.adaTimerBerjalanKode([{ panel_id: 1, kode_komponen: 'FS.4', proses: 'WIRING POWER', selesai: null }], 1, 'FS.4', 'WIRING CONTROL'))
     cek('T5 tahap timer berjalan (BUSBAR semua tahap)', JSON.stringify(A.tahapTimerBerjalan([{ panel_id: 3, kode_komponen: 'LINE', proses: 'BUSBAR', tahap: 'FABRIKASI', selesai: null }, { panel_id: 3, kode_komponen: 'LINE', proses: 'BUSBAR', tahap: 'PLATING', selesai: null }, { panel_id: 3, kode_komponen: 'LINE', proses: 'BUSBAR', tahap: 'PASANG', selesai: 'x' }], 3, 'LINE', 'BUSBAR').sort()) === '["FABRIKASI","PLATING"]')
 
@@ -391,13 +420,27 @@ async function jalankanUji(sumber, cetak) {
     const p4 = await A.periksaMulaiTanda(dbP, 4, 'NETRAL', 'BUSBAR', { peta: kosong, sekarang })
     const p4b = await A.periksaMulaiTanda(dbP, 2, 'FS.4', 'WIRING POWER', { peta: kosong, sekarang })
     cek("P4 '*' BUSBAR & '*' WIRING -> ditolak", !p4.boleh && !p4b.boleh)
-    const nRpc = dbP.panggilRpc.length
-    const p5 = await A.periksaMulaiTanda(dbP, 5, 'FS.4', 'POTONG', { peta: kosong, sekarang })
+    let nRpc = dbP.panggilRpc.length
     const p5b = await A.periksaMulaiTanda(dbP, 5, 'Box Control', 'PASANG KOMPONEN', { peta: kosong, sekarang })
-    cek('P5 proses lain (POTONG, PASANG KOMPONEN tahap WIRING) -> boleh tanpa query', p5.boleh && p5b.boleh && dbP.panggilRpc.length === nRpc)
-    const petaHp = K.bangunPetaDikecualikan([{ panel_id: 7, kode_komponen: 'FS.4', proses: 'WIRING CONTROL' }])
+    const p5c = await A.periksaMulaiTanda(dbP, 5, 'FS.4', 'QC TEST', { peta: kosong, sekarang })
+    cek('P5 proses lain (PASANG KOMPONEN tahap WIRING, QC TEST) -> boleh tanpa query', p5b.boleh && p5c.boleh && dbP.panggilRpc.length === nRpc)
+    // (T4) 7 proses mekanik: cek server (1 RPC per panel+kode+proses); per kode bertanda -> tolak; '*' mekanik diabaikan -> boleh
+    dbP.baris.push(...MEK.map((p) => ({ panel_id: 12, kode_komponen: 'FS.4', proses: p })), ...MEK.map((p) => ({ panel_id: 13, kode_komponen: '*', proses: p })))
+    const hasilMek = []
+    for (const p of MEK) {
+      const n0 = dbP.panggilRpc.length
+      const a = await A.periksaMulaiTanda(dbP, 12, 'FS.4', p, { peta: kosong, sekarang })
+      const b = await A.periksaMulaiTanda(dbP, 12, 'FS.5', p, { peta: kosong, sekarang })
+      const c = await A.periksaMulaiTanda(dbP, 13, 'FS.4', p, { peta: kosong, sekarang })
+      const rpc = dbP.panggilRpc.slice(n0)
+      hasilMek.push(!a.boleh && a.alasan === 'bertanda' && b.boleh && c.boleh && rpc.length === 3 && rpc.every((x) => x.nama === 'komponen_dikecualikan_aktif' && x.args.p_proses === p))
+    }
+    cek('P5m (T4) 7 proses mekanik: server bertanda per kode -> ditolak; kode lain & \'*\' -> boleh; 1 RPC per Mulai', hasilMek.every(Boolean), JSON.stringify(hasilMek))
+    nRpc = dbP.panggilRpc.length
+    const petaHp = K.bangunPetaDikecualikan([{ panel_id: 7, kode_komponen: 'FS.4', proses: 'WIRING CONTROL' }, ...MEK.map((p) => ({ panel_id: 7, kode_komponen: 'FS.9', proses: p }))])
     const p6 = await A.periksaMulaiTanda(dbP, 7, 'FS.4', 'WIRING CONTROL', { peta: petaHp, sekarang })
-    cek('P6 peta HP sudah bertanda -> ditolak tanpa query', !p6.boleh && dbP.panggilRpc.length === nRpc)
+    const p6m = await Promise.all(MEK.map((p) => A.periksaMulaiTanda(dbP, 7, 'FS.9', p, { peta: petaHp, sekarang })))
+    cek('P6 peta HP sudah bertanda (WIRING & 7 mekanik) -> ditolak tanpa query', !p6.boleh && p6m.every((x) => !x.boleh && x.alasan === 'bertanda') && dbP.panggilRpc.length === nRpc)
     A._resetCacheTanda(); dbP.gagalRpc = 1
     const p7 = await A.periksaMulaiTanda(dbP, 8, 'FS.4', 'WIRING CONTROL', { peta: kosong, sekarang })
     cek('P7 cek gagal pada WIRING -> ditolak (koneksi)', !p7.boleh && p7.alasan === 'koneksi')
@@ -406,6 +449,11 @@ async function jalankanUji(sumber, cetak) {
     dbP.gagalRpc = 1
     const p9 = await A.periksaMulaiTanda(dbP, 8, 'NETRAL', 'BUSBAR', { peta: kosong, sekarang })
     cek('P9 cek gagal pada BUSBAR -> timer tetap boleh', p9.boleh)
+    // (T4) kebijakan gagal mekanik = TETAP BOLEH (spt BUSBAR); hasil gagal tidak disimpan (tekan lagi = periksa ulang)
+    const gagalMek = []
+    for (const p of MEK) { A._resetCacheTanda(); dbP.gagalRpc = 1; const n0 = dbP.panggilRpc.length; const a = await A.periksaMulaiTanda(dbP, 12, 'FS.4', p, { peta: kosong, sekarang }); const b = await A.periksaMulaiTanda(dbP, 12, 'FS.4', p, { peta: kosong, sekarang }); gagalMek.push(a.boleh && !b.boleh && b.alasan === 'bertanda' && dbP.panggilRpc.length - n0 === 2) }
+    cek('P9m (T4) cek gagal pada 7 proses mekanik -> boleh; tekan lagi -> periksa ulang (bertanda -> tolak)', gagalMek.every(Boolean), JSON.stringify(gagalMek))
+    dbP.gagalRpc = 0
     // massal: 5 operator x komponen bertanda sama -> 1 query, 1 pesan
     A._resetCacheTanda(); const nAwal = dbP.panggilRpc.length; const pesan = []
     const hasilMassal = await Promise.all([1, 2, 3, 4, 5].map(async () => {
@@ -429,6 +477,8 @@ async function jalankanUji(sumber, cetak) {
     const tw = await A.periksaMulaiTanda(dbGantung, 11, 'FS.4', 'WIRING CONTROL', { peta: kosong, sekarang, batasMs: 30 })
     const tb = await A.periksaMulaiTanda(dbGantung, 11, 'LINE', 'BUSBAR', { peta: kosong, sekarang, batasMs: 30 })
     cek('P14 (M1) cek server menggantung -> batas waktu: WIRING ditolak (koneksi), BUSBAR boleh', !tw.boleh && tw.alasan === 'koneksi' && tb.boleh)
+    const tm = await Promise.all(MEK.map((p) => A.periksaMulaiTanda(dbGantung, 11, 'FS.4', p, { peta: kosong, sekarang, batasMs: 30 })))
+    cek('P14m (T4) cek server menggantung pada 7 proses mekanik -> batas waktu -> boleh', tm.every((x) => x.boleh))
     cek('P15 batas waktu bawaan 4 dtk', A.BATAS_CEK_TANDA_MS === 4000)
     cek('P13 teks pesan jelas', /TIDAK DIPERLUKAN/.test(psn[0]) && /koneksi/.test(psn[2]))
   } catch (e) { gagal++; if (cetak) console.log('GAGAL (pengecualian)', e.stack) }
@@ -440,7 +490,7 @@ async function jalankanUji(sumber, cetak) {
     if (dkB && dkM) {
       const isDone = (x) => x.pct === 100
       let bedaTanpaTanda = 0, hilangBertanda = 0, nKasus = 0
-      for (const proses of ['WIRING CONTROL', 'WIRING POWER', 'BUSBAR', 'POTONG', 'STEL']) {
+      for (const proses of PROSES_UJI) {
         for (let i = 0; i < 64; i++) {
           const pct = [0, 50, 100, 100][i % 4], simpan = !!(i & 4), timer = !!(i & 8), tahap = (i & 16) ? 'FABRIKASI' : null, bertanda = !!(i & 32)
           const baris = { panelId: 7, kode: 'K' + i, pct, sudahDisimpan100: simpan, ...(bertanda ? { bertanda: true } : {}) }
@@ -453,8 +503,34 @@ async function jalankanUji(sumber, cetak) {
         }
       }
       cek(`D1 tanpa tanda: saringan daftar kartu = main (${nKasus} kasus)`, bedaTanpaTanda === 0, `beda ${bedaTanpaTanda}`)
-      cek('D2 bertanda SELALU dipertahankan (BUSBAR per tahap & WIRING, apa pun progres tersimpan)', hilangBertanda === 0, `hilang ${hilangBertanda}`)
+      cek('D2 bertanda SELALU dipertahankan (BUSBAR per tahap, WIRING, T4: 7 proses mekanik termasuk POTONG)', hilangBertanda === 0, `hilang ${hilangBertanda}`)
     }
+  }
+
+  // E. (T4) potongan ASLI popup pilih komponen (tampilDiPopup) & target aksi massal (bulkTargetRows, toolbar POTONG/RENDAM/PAINTING)
+  {
+    const potong = (teks, awal, kembali) => {
+      const a = teks.indexOf(awal); if (a < 0) return null
+      const b = teks.indexOf(';\n', a); if (b < 0) return null
+      const js = ts.transpileModule(teks.slice(a, b + 1), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext } }).outputText
+      return new Function('scope', 'with(scope){' + js + '\nreturn ' + kembali + ';}')
+    }
+    const popB = potong(sumber.view, 'const tampilDiPopup=', 'tampilDiPopup'), popM = vMainTeks ? potong(vMainTeks, 'const tampilDiPopup=', 'tampilDiPopup') : null
+    const bulkB = potong(sumber.view, 'const bulkTargetRows=', 'bulkTargetRows'), bulkM = vMainTeks ? potong(vMainTeks, 'const bulkTargetRows=', 'bulkTargetRows') : null
+    cek('E0 potongan popup & aksi massal ditemukan (branch & main)', !!popB && !!popM && !!bulkB && !!bulkM)
+    if (popB && popM && bulkB && bulkM) {
+      let bedaPop = 0, bertandaPop = 0, bedaBulk = 0, bertandaBulk = 0, n = 0
+      for (const proses of PROSES_UJI) for (const statusFilter of ['ALL', 'TO DO', 'NOT YET']) for (let i = 0; i < 32; i++) {
+        const r = { panelId: 3, kode: 'K' + i, pipelineStatus: ['TO DO', 'NOT YET', 'DONE', 'IN PROGRESS'][i % 4], terkunci: !!(i & 4), ...((i & 8) ? { bertanda: true } : {}) }
+        const sc = { statusFilter, proses, selectedKomponen: { [`${proses}_3`]: (i & 16) ? [r.kode] : [] }, visibleRows: [r], rowNotYetTanpaTimer: (x) => x.terkunci }
+        n++
+        const pB = popB(sc)(r), pM = popM(sc)(r), bB = bulkB(sc).length, bM = bulkM(sc).length
+        if (r.bertanda) { if (pB) bertandaPop++; if (bB) bertandaBulk++ } else { if (pB !== pM) bedaPop++; if (bB !== bM) bedaBulk++ }
+      }
+      cek(`E1 (T4) popup pilih komponen: tanpa tanda = main; kartu bertanda tidak bisa dipilih (${n} kasus)`, bedaPop === 0 && bertandaPop === 0, `beda ${bedaPop} bertanda ${bertandaPop}`)
+      cek('E2 aksi massal (toolbar POTONG, Pilih Operator & Mulai RENDAM/PAINTING): tanpa tanda = main; bertanda tidak ikut', bedaBulk === 0 && bertandaBulk === 0, `beda ${bedaBulk} bertanda ${bertandaBulk}`)
+    }
+    cek('E3 (T4) muat ulang tanda dari event timer: semua proses PROSES_TANDA_OPERATOR (bukan daftar sendiri)', sumber.view.includes('if(FITUR_TIDAK_DIPERLUKAN&&row?.panel_id&&PROSES_TANDA_OPERATOR.includes(row.proses)){') && !sumber.view.includes('["BUSBAR","WIRING CONTROL","WIRING POWER"].includes(row.proses)'))
   }
 
   // V. pemasangan di OperatorView (pemeriksaan sumber)
@@ -570,6 +646,14 @@ const MUTASI = [
   ['view', 'K-1: galat cek tanda tidak melepas loading', `catch(err){lepasCekKartu();throw err;} // jaga-jaga`, `catch(err){throw err;} // jaga-jaga`],
   ['muat', 'M-1: muat basi yang gagal membuka rangkaian', `if (boleh()) DALAM_RANGKAIAN_GAGAL = true`, `DALAM_RANGKAIAN_GAGAL = true`],
   ['view', 'UI: batas lebar sel desktop lama', `maxWidth:"calc(100vw - 48px)"`, `maxWidth:"100vw"`],
+  // T4
+  ['tanda', 'T4: proses mekanik tidak ikut operator', `[...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA]`, `[...PROSES_BOLEH_SEMUA]`],
+  ['tanda', 'T4: PASANG KOMPONEN ikut', `[...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA]`, `[...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA, 'PASANG KOMPONEN']`],
+  ['tanda', 'T4: cek gagal mekanik ditolak (koneksi)', `if (h === 'gagal' && PROSES_TANDA_WIRING.includes(proses))`, `if (h === 'gagal' && proses !== 'BUSBAR')`],
+  ['tanda', 'T4: daftar disalin ulang tanpa RAKIT', `[...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA]`, `[...PROSES_BOLEH_SEMUA, 'POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING']`],
+  ['kode', 'T4: daftar mekanik vista-pekerja beda dgn vista-teknik', `['POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING', 'RAKIT']`, `['POTONG', 'BENDING', 'STEL', 'FINISHING', 'RENDAM', 'PAINTING']`],
+  ['view', 'T4: popup bisa memilih kartu bertanda', `const tampilDiPopup=(r:any)=>!r.bertanda&&(`, `const tampilDiPopup=(r:any)=>(`],
+  ['view', 'T4: muat ulang tanda hanya BUSBAR/WIRING', `PROSES_TANDA_OPERATOR.includes(row.proses)){`, `["BUSBAR","WIRING CONTROL","WIRING POWER"].includes(row.proses)){`],
 ]
 
 // galat yang SENGAJA dipicu klien tiruan (jaringan putus) tidak dicetak; dihitung lewat pemeriksaan.
