@@ -9,7 +9,7 @@ import { namaKanalUnik, pantauStatusKanal } from "../lib/jedaGabung";
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari, SEMUA_TAHAP } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 // (Rilis B1, 30 Des 2026) tanda "tidak diperlukan" admin - semua di balik FITUR_TIDAK_DIPERLUKAN (flag Vite, default mati)
-import { FITUR_TIDAK_DIPERLUKAN, PROSES_TANDA_OPERATOR, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
+import { FITUR_TIDAK_DIPERLUKAN, PROSES_TANDA_OPERATOR, PESAN_TANDA_BELUM_TERMUAT, PESAN_SEMUA_BERTANDA, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
 import { kodeDikecualikan, petaDikecualikanGlobal } from "../lib/kodeDikecualikan";
 import { muatKodeDikecualikanTerurut } from "../lib/muatKodeDikecualikan";
 import { useVersiDikecualikan } from "../lib/useVersiDikecualikan";
@@ -3484,17 +3484,22 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
       return{ada:false,label:""};
     })();
     const adaTimerJalanPotong=potongTimerInfo.ada;
+    // (T4) semua kartu terkumpul bertanda admin (flag nyala; kartu hanya "hentikan timer") -> tombol massal tanpa target dinonaktifkan
+    // + keterangan (dulu "▶ Mulai" aktif tanpa efek). Flag mati / tanpa tanda -> false -> tampilan sama persis.
+    const semuaBertanda=visibleRows.length>0&&visibleRows.every((r)=>r.bertanda);
+    const mulaiPotongNonaktif=semuaBertanda&&!adaTimerJalanPotong;
     const bulkToolbarPotong=proses==="POTONG"?(
-      <div key="bulk-toolbar-potong" style={{display:"flex",gap:8}}>
-        <button onClick={()=>adaTimerJalanPotong?bulkStopDesktop(proses,bulkTargetRows):startUntukUserSendiri(proses,bulkTargetRows)}
+      <div key="bulk-toolbar-potong" style={{display:"flex",gap:8,...(semuaBertanda?{flexWrap:"wrap" as const}:{})}}>
+        <button disabled={mulaiPotongNonaktif} onClick={()=>adaTimerJalanPotong?bulkStopDesktop(proses,bulkTargetRows):startUntukUserSendiri(proses,bulkTargetRows)}
           style={{flex:1,minHeight:48,padding:"10px",borderRadius:10,border:"none",
-            background:adaTimerJalanPotong?"#dc2626":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer"}}>
+            background:mulaiPotongNonaktif?"#94a3b8":adaTimerJalanPotong?"#dc2626":"#16a34a",color:"#fff",fontWeight:700,fontSize:13,cursor:mulaiPotongNonaktif?"not-allowed":"pointer"}}>
           {adaTimerJalanPotong?`⏹ Selesai ${potongTimerInfo.label}`:"▶ Mulai"}
         </button>
-        <button onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}
-          style={{flex:1,minHeight:48,padding:"10px",borderRadius:10,border:"none",background:WARNA.aksen,color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer"}}>
+        <button disabled={semuaBertanda} onClick={()=>simpanSectionPaintingRendam(proses,bulkTargetRows)}
+          style={{flex:1,minHeight:48,padding:"10px",borderRadius:10,border:"none",background:semuaBertanda?"#94a3b8":WARNA.aksen,color:"#fff",fontWeight:700,fontSize:13,cursor:semuaBertanda?"not-allowed":"pointer"}}>
           💾 Simpan Progress
         </button>
+        {semuaBertanda&&<div style={{flexBasis:"100%",fontSize:11,color:"#9a3412",background:"#fff7ed",border:"1px solid #fdba74",borderRadius:8,padding:"8px 10px"}}>{PESAN_SEMUA_BERTANDA}</div>}
       </div>
     ):null;
     // RENDAM/PAINTING: sama seperti POTONG (assign + mulai sekaligus buat semua komponen
@@ -3519,7 +3524,8 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             </button>
           )}
         </div>
-        {bulkTargetRows.length===0&&visibleRows.length>0&&(
+        {semuaBertanda&&<div style={{fontSize:11,color:"#9a3412",background:"#fff7ed",border:"1px solid #fdba74",borderRadius:8,padding:"8px 10px"}}>{PESAN_SEMUA_BERTANDA}</div>/* (T4) bukan Not Yet - kartu bertanda admin */}
+        {bulkTargetRows.length===0&&visibleRows.length>0&&!semuaBertanda&&(
           <div style={{fontSize:11,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"8px 10px"}}>
             Semua komponen yang dikumpulkan masih <b>Not Yet</b> (proses sebelumnya belum jalan). Keluarkan lewat kartu jenis komponen di atas - hapus centangnya.
           </div>

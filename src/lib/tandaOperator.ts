@@ -20,6 +20,8 @@ export const FITUR_TIDAK_DIPERLUKAN: boolean = (import.meta as any).env?.VITE_FI
 export const PROSES_TANDA_OPERATOR: readonly string[] = [...PROSES_BOLEH_SEMUA, ...PROSES_MEKANIK_TANDA]
 export const PROSES_TANDA_WIRING: readonly string[] = ['WIRING CONTROL', 'WIRING POWER']
 export const LABEL_KARTU_BERTANDA = 'Tidak diperlukan (admin) - hentikan timer'
+// (T4) toolbar aksi massal saat SEMUA kartu terkumpul bertanda (hanya kartu hentikan timer yang tersisa)
+export const PESAN_SEMUA_BERTANDA = 'Komponen yang tersisa ditandai TIDAK DIPERLUKAN oleh admin - tidak ada yang perlu dimulai. Hentikan timernya lewat tombol Selesai di kartu masing-masing.'
 export const PESAN_TANDA_BELUM_TERMUAT = 'Tanda admin belum termuat - kartu ditampilkan seperti biasa.'
 
 const CL_KOSONG = { qty: 0, qtyProses: {}, progress: {}, progressByDate: {}, qtyProsesByDate: {} }
