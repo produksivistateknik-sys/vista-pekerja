@@ -2718,7 +2718,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             const relevantProsesKode=getRelevantProsesForKode(kode,panel.tipe,prosesRelevanSet,prosesRelevanHasMapping);
             const petaPipeline=getBestProgressMap(cl);
             // (T2) peta khusus status: proses mekanik bertanda admin = 100 (flag mati -> peta tanda kosong -> peta sama)
-            const petaStatus=petaStatusDenganTanda(petaPipeline,panelId,kode,petaDikecualikanGlobal());
+            const petaStatus=petaStatusDenganTanda(petaPipeline,panelId,kode,petaDikecualikanGlobal(),proses);
             const pipelineStatus=computeProsesStatus(petaStatus,proses,relevantProsesKode);
             const alasanStatus=isBusbarKomp?null:alasanNotYet(petaStatus,proses,relevantProsesKode);
             rows.push({task,panel,panelId,item:item||busbarItem,kode,qtyKomp,qtyProses,pct,priColor,ki,wpDef,
