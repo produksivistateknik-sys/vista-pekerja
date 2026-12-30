@@ -19,13 +19,20 @@
 - **Flag nyala TANPA tanda = identik dengan flag mati** (jumlah kartu & angka chip), dibuktikan uji I3/R1 yang menjalankan
   potongan kode ASLI OperatorView (branch) dan main pada data sintetis.
 - Kartu bertanda yang **masih punya timer berjalan** tetap tampil dengan label "Tidak diperlukan (admin) - hentikan timer";
-  hanya tombol **Selesai** (tanpa Mulai, tanpa Simpan), tampil walau komponen belum dikumpulkan di HP itu; di tabel desktop
-  sel kartu menempel di kiri saat tabel digeser. Selesai gagal -> pesan galat, tombol aktif lagi.
+  hanya tombol **Selesai** (tanpa Mulai, tanpa Simpan), tampil walau komponen belum dikumpulkan di HP itu dan **apa pun progres
+  tersimpannya** (B1.2 K-4: BUSBAR per tahap maupun WIRING); di tabel desktop sel kartu menempel di kiri saat tabel digeser
+  (lebar maks `calc(100vw - 48px)`). Selesai gagal -> pesan galat, tombol aktif lagi.
+- **Aturan hitungan (B1.2 K-3):** kartu bertanda **bukan pekerjaan** - TIDAK dihitung di mana pun, termasuk yang masih ber-timer
+  (kartunya tetap tampil hanya utk tombol Selesai): chip statistik, header "x/y selesai", hitungan tab status, kartu pemilih
+  jenis/panel, hitungan grup ("N panel · N komponen", "Mulai Bareng/Pilih Operator (N komponen)"), dan pesan "semua selesai".
 - Tombol **Mulai** (semua jalur, termasuk Mulai massal dan tahap BUSBAR) memeriksa server (`komponen_dikecualikan_aktif`):
-  bertanda -> ditolak dan peta tanda dimuat ulang. Batas waktu pemeriksaan 4 detik (tombol menampilkan "..." dan nonaktif
-  selama menunggu). Pemeriksaan gagal / lewat batas waktu: WIRING ditolak dengan pesan koneksi; BUSBAR tetap boleh dimulai.
+  bertanda -> ditolak dan peta tanda dimuat ulang. Batas waktu pemeriksaan 4 detik. Selama pemeriksaan tanda **dan**
+  pemeriksaan WIRING tuntas (cekMulaiWiring) tombol kartu itu menampilkan "..." dan nonaktif - status loading **per kartu**
+  (B1.2 K-1/K-2), tidak saling timpa dgn kartu lain. Pemeriksaan gagal / lewat batas waktu: WIRING ditolak dengan pesan koneksi; BUSBAR tetap boleh dimulai.
 - Muat tanda pertama gagal -> kartu tampil seperti biasa + pesan kecil "Tanda admin belum termuat"; muat ulang gagal ->
-  data terakhir yang berhasil tetap dipakai. Renhar tanpa panel tidak dihitung "pernah berhasil".
+  data terakhir yang berhasil tetap dipakai **hanya bila daftar panelnya sama** dgn muat terakhir yang berhasil (B1.2 M-1).
+  Gagal utk daftar panel yang beda (mis. renhar berganti, atau berhasil -> renhar kosong -> gagal) = spt muat pertama gagal:
+  peta dikosongkan + pesan. Galat dicatat sekali per rangkaian gagal; pesan hilang saat muat berikutnya berhasil.
 - Tidak berubah: Riwayat, Arsip Seksi, Pengingat Wiring, Proses Aktif, PASANG KOMPONEN (termasuk tahap "WIRING"-nya),
   tujuh fungsi status `panelHelpers.tsx` (cek:cermin).
 
