@@ -9,7 +9,7 @@ import { namaKanalUnik, pantauStatusKanal } from "../lib/jedaGabung";
 import { tutupTimerKomponenSelesai, hentikanTimerKomponenHari, SEMUA_TAHAP } from "../lib/tutupTimerKomponen";
 import { PROSES_KUNCI_MULAI, cekMulaiWiring, pesanMulaiDitolak } from "../lib/kunciMulaiWiring";
 // (Rilis B1, 30 Des 2026) tanda "tidak diperlukan" admin - semua di balik FITUR_TIDAK_DIPERLUKAN (flag Vite, default mati)
-import { FITUR_TIDAK_DIPERLUKAN, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, adaTimerBerjalanKode, tahapTimerBerjalan, hitungChipProses, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
+import { FITUR_TIDAK_DIPERLUKAN, PESAN_TANDA_BELUM_TERMUAT, keadaanBarisTugas, kodeBertandaOperator, adaTimerBerjalanKode, tahapTimerBerjalan, periksaMulaiTanda, pesanTandaDitolak } from "../lib/tandaOperator";
 import { kodeDikecualikan } from "../lib/kodeDikecualikan";
 import { muatKodeDikecualikanTerurut, pemuatPernahBerhasil } from "../lib/muatKodeDikecualikan";
 import { useVersiDikecualikan } from "../lib/useVersiDikecualikan";
@@ -1135,9 +1135,19 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     if(tahanTimerBaru(wsKey))return;
     // (Rilis B1) komponen bertanda "tidak diperlukan" admin tidak bisa dimulai - cek SERVER saat klik (BUSBAR dgn tahap ikut;
     // proses lain tanpa query). Cek gagal: WIRING ditolak (pesan koneksi), BUSBAR tetap boleh. Pesan dibatasi 5 dtk.
+    // (B1.1 M1) selama cek (maks 4 dtk, lib/tandaOperator BATAS_CEK_TANDA_MS) tombol kartu ini "..." & nonaktif (timerLoading);
+    // dilepas lagi sebelum jalur lama yang memasangnya sendiri. (K4) ditolak karena tanda -> peta tanda dimuat ulang.
     if(FITUR_TIDAK_DIPERLUKAN){
-      const putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);
-      if(!putusan.boleh){pesanTandaDitolak(panelId,kode,proses,putusan.alasan);return;}
+      const kunciCek=timerKey(panelId,kode,proses,pekerjaId,tahap);
+      setTimerLoading(kunciCek);
+      let putusan;
+      try{putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);}
+      finally{setTimerLoading(prev=>prev===kunciCek?null:prev);}
+      if(!putusan.boleh){
+        pesanTandaDitolak(panelId,kode,proses,putusan.alasan);
+        if(putusan.alasan==="bertanda")muatTanda(panelIdsRenhar(renharRef.current));
+        return;
+      }
     }
     const tanggal=hariKerjaWib();
     // (25 Nov 2026, Tahap 4.2) WIRING CONTROL/POWER yang sudah tuntas & tersimpan tidak bisa dimulai lagi - dicek ke server
@@ -1413,6 +1423,10 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
       try{
         const daftarTahap=tahapTimerBerjalan(timerHariIni,panelId,kode,proses);
         for(const tahap of (daftarTahap.length?daftarTahap:[null]))await selesaiSemuaTimer(panelId,kode,proses,tahap);
+      }catch(err){ // (B1.1 M2) withRetry melempar setelah percobaan habis - jangan diam; tombol aktif lagi (finally)
+        console.error(`[selesaiTimerBertanda] ${proses} ${kode} panel ${panelId} gagal:`,err);
+        alertGagalSimpan(err,`Selesai-in timer ${proses} ${kode} panel ${panelId} (tidak diperlukan)`,{ref:{panelId,kode,proses},aksi:"selesai-in timer",ulangi:"Selesai",catatanServer:"Laporkan ke admin beserta pesan ini."});
+        void refreshTimerData();
       }finally{setSelesaiBertandaSibuk(null);}
     };
     // Simpan Edit Operator: orang yang DIKELUARKAN & timernya masih berjalan -> konfirmasi hentikan (dia sempat
@@ -2533,16 +2547,16 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
           if(!tasks.length)return null;
           // Komponen yang selesai SEBELUM viewDate tidak dihitung (sama dgn daftar kartu - 21 Okt 2026).
           const bukanSisaSelesai=(panel:any,k:string)=>pr==="BUSBAR"||!selesaiSebelumTanggal(panel?.checklist?.[k],pr,viewDate);
-          // (Rilis B1) flag NYALA: chip memakai aturan baris kartu yang SAMA (lib/tandaOperator keadaanBarisTugas, komponen
-          // unik, kartu bertanda tidak dihitung) -> angka chip = jumlah kartu kerja. Flag MATI: rumus lama apa adanya.
-          const chipB1=FITUR_TIDAK_DIPERLUKAN?hitungChipProses({tasks,proses:pr,panelsMap,getEffCfg,viewDate,fitur:true,progresTerkini:getLatestProgress}):null;
-          const totalKomp=chipB1?chipB1.total:tasks.reduce((a:number,t:any)=>{
+          // (Rilis B1.1) rumus chip LAMA apa adanya; hanya kode bertanda admin (BUSBAR/WIRING, flag nyala) yang dikurangi
+          // (lib/tandaOperator kodeBertandaOperator - predikat sama dgn loop kartu). Flag mati / tanpa tanda -> angka sama persis.
+          const bukanBertandaChip=(t:{panel_id?:number;panelId?:number},k:string)=>!kodeBertandaOperator(t.panel_id||t.panelId,pr,k,FITUR_TIDAK_DIPERLUKAN);
+          const totalKomp=tasks.reduce((a:number,t:any)=>{
             const panel=panelsMap[t.panel_id||t.panelId];
-            return a+(t.komponen||[]).filter((k:string)=>(panel?.checklist?.[k]?.qty||0)>0&&bukanSisaSelesai(panel,k)).length;
+            return a+(t.komponen||[]).filter((k:string)=>(panel?.checklist?.[k]?.qty||0)>0&&bukanSisaSelesai(panel,k)&&bukanBertandaChip(t,k)).length;
           },0);
-          const doneKomp=chipB1?chipB1.selesai:tasks.reduce((a:number,t:any)=>{
+          const doneKomp=tasks.reduce((a:number,t:any)=>{
             const panel=panelsMap[t.panel_id||t.panelId];
-            return a+(t.komponen||[]).filter((k:string)=>getLatestProgress(panel?.checklist?.[k],pr)>=100&&bukanSisaSelesai(panel,k)).length;
+            return a+(t.komponen||[]).filter((k:string)=>getLatestProgress(panel?.checklist?.[k],pr)>=100&&bukanSisaSelesai(panel,k)&&bukanBertandaChip(t,k)).length;
           },0);
           const pc=PROSES_COLOR[pr]||"#64748b";
           return(
@@ -2738,7 +2752,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
         const PROSES_KUMPUL_DULU_DESKTOP=["POTONG","RENDAM","PAINTING"];
         // Mobile: titik awal pilih komponen dibalik jadi Jenis Komponen -> Panel buat proses ini.
         const PROSES_PILIH_PER_KOMPONEN=["BENDING","STEL","FINISHING","RENDAM","PAINTING","BUSBAR","RAKIT","PASANG KOMPONEN"];
-        const visibleRowsPraStatus=(isDrilldownProses||viewMode==='mobile'||PROSES_KUMPUL_DULU_DESKTOP.includes(proses))?rows.filter((r:any)=>(selectedKomponen[`${proses}_${r.panelId}`]||[]).includes(r.kode)):rows;
+        const visibleRowsPraStatus=(isDrilldownProses||viewMode==='mobile'||PROSES_KUMPUL_DULU_DESKTOP.includes(proses))?rows.filter((r:any)=>r.bertanda||(selectedKomponen[`${proses}_${r.panelId}`]||[]).includes(r.kode)):rows; // (B1.1 M3) bertanda ber-timer selalu tampil (tombol Selesai)
         // SCOPE FIX (6 Agu 2026): filter status pipeline itu buat GRID KOMPONEN sebelum collect
         // (chip "jenis komponen"/"panel" di bawah), BUKAN buat area kartu yang udah di-collect ini.
         // visibleRows balik ke murni collect-state kayak semula, gak lagi dipengaruhi statusFilter -
@@ -4076,8 +4090,10 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                       background:rBg,verticalAlign:"middle"};
                     // (Rilis B1) bertanda admin & timer masih berjalan -> satu sel lebar: label + tombol Selesai saja.
                     if(r.bertanda)return(<tr key={`${r.task.id}-${r.kode}`}><td colSpan={100} style={td}>
+                      <div style={{position:"sticky",left:0,width:"fit-content",maxWidth:"100vw"}}>{/* (B1.1) menempel kiri saat tabel digeser */}
                       <KartuTidakDiperlukan baris namaKomponen={r.item?.nama||r.kode} kode={r.kode} namaPanel={r.panel?.nama||r.task.panel||""} proses={proses}
                         sibuk={selesaiBertandaSibuk===`${r.panelId}_${r.kode}_${proses}`} onSelesai={()=>selesaiTimerBertanda(r.panelId,r.kode,proses)}/>
+                      </div>
                     </td></tr>);
                     const isLockedRow=rowNotYetTanpaTimer(r);
                     return(

@@ -35,6 +35,12 @@ export const pemuatPernahBerhasil = (): boolean => PERNAH_BERHASIL
 // opsi.bolehPasang: false = hasil panggilan ini sudah usang (ada muat yang lebih baru) -> peta tidak diubah.
 export async function muatKodeDikecualikanGlobal(db: any, panelIds: (number | string)[], opsi: { bolehPasang?: () => boolean } = {}): Promise<boolean> {
   const boleh = () => opsi.bolehPasang?.() ?? true
+  // (B1.1 K2) tanpa panel = tanpa query: peta dikosongkan, tetapi TIDAK dihitung "pernah berhasil" (muat sungguhan berikutnya
+  // yang gagal tetap memunculkan pesan "tanda admin belum termuat").
+  if (![...new Set((panelIds || []).map(Number).filter((n) => Number.isFinite(n)))].length) {
+    if (boleh()) setPetaDikecualikanGlobal(new Map())
+    return true
+  }
   try {
     const baris = await bacaKomponenDikecualikan(db, panelIds)
     if (!boleh()) return true

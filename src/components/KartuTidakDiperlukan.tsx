@@ -21,7 +21,7 @@ export const KartuTidakDiperlukan = memo(function KartuTidakDiperlukan({ namaKom
   if (baris) return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
       <span style={gayaLabel}>{LABEL_KARTU_BERTANDA}</span>
-      <span style={{ fontSize: 12, color: "#334155" }}>{namaPanel} · {kode} {namaKomponen !== kode ? `· ${namaKomponen}` : ""}</span>
+      <span style={{ fontSize: 12, color: "#334155" }}>{[namaPanel, kode, namaKomponen !== kode ? namaKomponen : null].filter(Boolean).join(" · ")}</span>
       {tombol}
     </div>
   );

@@ -14,14 +14,18 @@
 ### Yang berubah bila NYALA
 - Peta tanda dimuat dari view `v_komponen_dikecualikan_aktif` untuk panel di renhar hari itu: saat memuat tugas, saat
   daftar panel berubah, saat HP dibuka kembali, dan setelah event realtime timer BUSBAR/WIRING panel tugas itu.
-- Kartu BUSBAR / WIRING CONTROL / WIRING POWER yang ditandai (per kode atau `'*'` seluruh proses) **disembunyikan**; chip
-  statistik memakai aturan yang sama (angka chip = jumlah kartu kerja). Proses lain tidak disaring.
+- Kartu BUSBAR / WIRING CONTROL / WIRING POWER yang ditandai (per kode atau `'*'` seluruh proses) **disembunyikan**, juga dari
+  popup pilih komponen. Chip statistik memakai rumus LAMA dikurangi kode bertanda saja (B1.1). Proses lain tidak disaring.
+- **Flag nyala TANPA tanda = identik dengan flag mati** (jumlah kartu & angka chip), dibuktikan uji I3/R1 yang menjalankan
+  potongan kode ASLI OperatorView (branch) dan main pada data sintetis.
 - Kartu bertanda yang **masih punya timer berjalan** tetap tampil dengan label "Tidak diperlukan (admin) - hentikan timer";
-  hanya tombol **Selesai** (tanpa Mulai, tanpa Simpan).
+  hanya tombol **Selesai** (tanpa Mulai, tanpa Simpan), tampil walau komponen belum dikumpulkan di HP itu; di tabel desktop
+  sel kartu menempel di kiri saat tabel digeser. Selesai gagal -> pesan galat, tombol aktif lagi.
 - Tombol **Mulai** (semua jalur, termasuk Mulai massal dan tahap BUSBAR) memeriksa server (`komponen_dikecualikan_aktif`):
-  bertanda -> ditolak. Pemeriksaan gagal: WIRING ditolak dengan pesan koneksi; BUSBAR tetap boleh dimulai.
+  bertanda -> ditolak dan peta tanda dimuat ulang. Batas waktu pemeriksaan 4 detik (tombol menampilkan "..." dan nonaktif
+  selama menunggu). Pemeriksaan gagal / lewat batas waktu: WIRING ditolak dengan pesan koneksi; BUSBAR tetap boleh dimulai.
 - Muat tanda pertama gagal -> kartu tampil seperti biasa + pesan kecil "Tanda admin belum termuat"; muat ulang gagal ->
-  data terakhir yang berhasil tetap dipakai.
+  data terakhir yang berhasil tetap dipakai. Renhar tanpa panel tidak dihitung "pernah berhasil".
 - Tidak berubah: Riwayat, Arsip Seksi, Pengingat Wiring, Proses Aktif, PASANG KOMPONEN (termasuk tahap "WIRING"-nya),
   tujuh fungsi status `panelHelpers.tsx` (cek:cermin).
 

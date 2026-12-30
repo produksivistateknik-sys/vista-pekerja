@@ -1,5 +1,6 @@
 // TANDA "TIDAK DIPERLUKAN" DI APLIKASI OPERATOR (Rilis B1, 30 Des 2026) - satu sumber aturan utk OperatorView:
-//   - keadaanBarisTugas: baris kartu kerja (dipakai loop kartu DAN chip statistik - CLAUDE.md B.1);
+//   - keadaanBarisTugas / kodeBertandaOperator: baris kartu kerja & SATU predikat bertanda (loop kartu, chip statistik, popup
+//     pilih komponen - CLAUDE.md B.1). Flag nyala TANPA tanda = identik dgn flag mati (kartu & chip).
 //   - adaTimerBerjalanKode: kartu bertanda yang masih punya timer berjalan tetap tampil (hanya tombol Selesai);
 //   - periksaMulaiTanda: penjaga tombol Mulai (cek SERVER saat klik, termasuk BUSBAR dgn tahap);
 //   - pesanTandaDitolak: pesan penolakan dibatasi frekuensinya (Mulai massal memanggil berulang).
@@ -31,8 +32,14 @@ export function keadaanBarisTugas(a: { panel: any; panelId: unknown; kode: strin
   const cl = a.panel?.checklist?.[a.kode] || CL_KOSONG
   if (!busbar && (cl.qty || 0) <= 0) return 'buang'
   if (!busbar && selesaiSebelumTanggal(cl, a.proses, a.viewDate)) return 'buang'
-  if (a.fitur && PROSES_TANDA_OPERATOR.includes(a.proses) && kodeDikecualikan(a.panelId, a.proses, a.kode, a.peta ?? petaDikecualikanGlobal())) return 'bertanda'
+  if (kodeBertandaOperator(a.panelId, a.proses, a.kode, a.fitur, a.peta)) return 'bertanda'
   return 'tampil'
+}
+
+// SATU predikat "bertanda utk operator" (B1.1): flag nyala + proses BUSBAR/WIRING + kode bertanda (per kode atau '*').
+// Dipakai loop kartu (lewat keadaanBarisTugas), chip statistik, dan popup pilih komponen. Flag mati / tanpa tanda -> false.
+export function kodeBertandaOperator(panelId: unknown, proses: string, kode: string, fitur: boolean, peta?: PetaDikecualikan): boolean {
+  return fitur && PROSES_TANDA_OPERATOR.includes(proses) && kodeDikecualikan(panelId, proses, kode, peta ?? petaDikecualikanGlobal())
 }
 
 // Ada timer BERJALAN (milik siapa pun, tahap apa pun) utk panel+kode+proses ini - dari daftar timer kartu (timerHariIni).
@@ -46,38 +53,20 @@ export function tahapTimerBerjalan(timers: any[] | null | undefined, panelId: un
   return [...s]
 }
 
-// Chip statistik per proses: komponen unik (panel+kode) yang menjadi kartu kerja ('tampil') + yang sudah >= 100%.
-// Kartu bertanda (hanya utk menghentikan timer) TIDAK dihitung - itu bukan pekerjaan.
-export function hitungChipProses(o: { tasks: any[]; proses: string; panelsMap: Record<string, any>; getEffCfg: (tipe: string) => any; viewDate: string; fitur: boolean; peta?: PetaDikecualikan; progresTerkini: (cl: any, proses: string) => number }): { total: number; selesai: number } {
-  const kunciDilihat = new Set<string>()
-  let total = 0, selesai = 0
-  for (const t of o.tasks || []) {
-    const panelId = t?.panel_id || t?.panelId
-    const panel = o.panelsMap[panelId]
-    if (!panel) continue
-    const cfg = o.getEffCfg(panel.tipe)
-    if (!cfg) continue
-    const items = (cfg.wps || []).flatMap((w: any) => w.items || [])
-    for (const kode of (t.komponen || []) as string[]) {
-      if (typeof kode !== 'string' || kode.startsWith('__wiring_')) continue
-      const k = `${panelId}_${kode}`
-      if (kunciDilihat.has(k)) continue
-      kunciDilihat.add(k)
-      const keadaan = keadaanBarisTugas({ panel, panelId, kode, proses: o.proses, viewDate: o.viewDate, adaItem: items.some((it: any) => it.kode === kode), fitur: o.fitur, peta: o.peta })
-      if (keadaan !== 'tampil') continue
-      total++
-      if (o.progresTerkini(panel.checklist?.[kode], o.proses) >= 100) selesai++
-    }
-  }
-  return { total, selesai }
-}
-
 // ── penjaga tombol Mulai ──────────────────────────────────────────────────────────────────────────────
 export type HasilCekTanda = 'boleh' | 'bertanda' | 'gagal'
+// (B1.1 M1) batas waktu cek server: lewat -> 'gagal' (WIRING ditolak dgn pesan koneksi, BUSBAR boleh). Pola sama dgn
+// withTimeout lib/koneksi.ts (fungsi itu tidak diekspor); timer dibersihkan supaya tidak menahan apa pun.
+export const BATAS_CEK_TANDA_MS = 4000
+function denganBatasWaktu<T>(p: PromiseLike<T>, ms: number): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined
+  const habis = new Promise<never>((_, tolak) => { t = setTimeout(() => tolak(new Error(`cek tanda melewati ${ms} ms`)), ms) })
+  return Promise.race([Promise.resolve(p), habis]).finally(() => { if (t) clearTimeout(t) })
+}
 // Cek SERVER satu panel+proses (fungsi komponen_dikecualikan_aktif, SELECT saja, anon boleh EXECUTE).
-export async function cekTandaServer(db: any, panelId: number, kode: string, proses: string): Promise<HasilCekTanda> {
+export async function cekTandaServer(db: any, panelId: number, kode: string, proses: string, batasMs: number = BATAS_CEK_TANDA_MS): Promise<HasilCekTanda> {
   try {
-    const { data, error } = await db.rpc('komponen_dikecualikan_aktif', { p_panel_ids: [Number(panelId)], p_proses: proses }).range(0, 999)
+    const { data, error } = await denganBatasWaktu<any>(db.rpc('komponen_dikecualikan_aktif', { p_panel_ids: [Number(panelId)], p_proses: proses }).range(0, 999), batasMs)
     if (error) { console.error(`[tandaOperator] cek tanda ${proses} ${kode} panel ${panelId} gagal:`, error); return 'gagal' }
     return kodeDikecualikan(panelId, proses, kode, bangunPetaDikecualikan(data || [])) ? 'bertanda' : 'boleh'
   } catch (e) {
@@ -94,14 +83,14 @@ export function _resetCacheTanda(): void { cacheCek.clear(); terakhirPesan.clear
 export type PutusanMulai = { boleh: true } | { boleh: false; alasan: 'bertanda' | 'koneksi' }
 // Proses di luar BUSBAR/WIRING -> boleh tanpa query. Peta lokal sudah bertanda -> tolak tanpa query. Selain itu cek server:
 // bertanda -> tolak; gagal -> WIRING ditolak (pesan koneksi), proses lain (BUSBAR) tetap boleh dimulai.
-export async function periksaMulaiTanda(db: any, panelId: number, kode: string, proses: string, o: { peta?: PetaDikecualikan; sekarang?: () => number } = {}): Promise<PutusanMulai> {
+export async function periksaMulaiTanda(db: any, panelId: number, kode: string, proses: string, o: { peta?: PetaDikecualikan; sekarang?: () => number; batasMs?: number } = {}): Promise<PutusanMulai> {
   if (!PROSES_TANDA_OPERATOR.includes(proses)) return { boleh: true }
   if (kodeDikecualikan(panelId, proses, kode, o.peta ?? petaDikecualikanGlobal())) return { boleh: false, alasan: 'bertanda' }
   const now = (o.sekarang || Date.now)()
   const k = `${Number(panelId)}|${kode}|${proses}`
   let ada = cacheCek.get(k)
   if (!ada || now - ada.t >= 3000) {
-    const p = cekTandaServer(db, panelId, kode, proses)
+    const p = cekTandaServer(db, panelId, kode, proses, o.batasMs)
     ada = { t: now, p }
     cacheCek.set(k, ada)
     p.then((h) => { if (h === 'gagal' && cacheCek.get(k)?.p === p) cacheCek.delete(k) })
