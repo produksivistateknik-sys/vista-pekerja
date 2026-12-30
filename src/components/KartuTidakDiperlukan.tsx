@@ -1,0 +1,38 @@
+// KARTU KOMPONEN BERTANDA "TIDAK DIPERLUKAN" YANG MASIH PUNYA TIMER BERJALAN (Rilis B1, 30 Des 2026, flag
+// VITE_FITUR_TIDAK_DIPERLUKAN). Admin menandai komponen ini tidak diperlukan, tetapi timer-nya masih berjalan (dimulai
+// sebelum tanda termuat di HP / setelah snapshot penutupan server). Kartu tetap tampil supaya timer bisa dihentikan:
+// HANYA tombol Selesai - tidak ada Mulai, tidak ada Simpan/input progres. Pola sama dgn pengecualian rowHasActiveTimer.
+import { memo } from "react";
+import { LABEL_KARTU_BERTANDA } from "../lib/tandaOperator";
+
+type Props = { namaKomponen: string; kode: string; namaPanel: string; proses: string; sibuk: boolean; onSelesai: () => void; baris?: boolean };
+
+const gayaLabel = { fontSize: 12, fontWeight: 800, color: "#9a3412", background: "#fff7ed", border: "1px solid #fdba74", borderRadius: 8, padding: "6px 10px" } as const;
+const gayaTombol = (sibuk: boolean) => ({ minHeight: 44, minWidth: 120, padding: "10px 14px", borderRadius: 10, border: "none", fontSize: 13, fontWeight: 700,
+  background: sibuk ? "#94a3b8" : "#dc2626", color: "#fff", cursor: sibuk ? "not-allowed" : "pointer" }) as const;
+
+export const KartuTidakDiperlukan = memo(function KartuTidakDiperlukan({ namaKomponen, kode, namaPanel, proses, sibuk, onSelesai, baris }: Props) {
+  const tombol = (
+    <button type="button" disabled={sibuk} onClick={onSelesai} style={gayaTombol(sibuk)}
+      aria-label={`Selesai - hentikan timer ${proses} ${kode} panel ${namaPanel}`}>
+      {sibuk ? "..." : "⏹ Selesai"}
+    </button>
+  );
+  if (baris) return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <span style={gayaLabel}>{LABEL_KARTU_BERTANDA}</span>
+      <span style={{ fontSize: 12, color: "#334155" }}>{namaPanel} · {kode} {namaKomponen !== kode ? `· ${namaKomponen}` : ""}</span>
+      {tombol}
+    </div>
+  );
+  return (
+    <div data-kartu-bertanda="1" style={{ background: "#f1f5f9", border: "1.5px dashed #64748b", borderRadius: 14, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 800, color: "#1e293b" }}>{namaPanel}</div>
+        <div style={{ fontSize: 12, color: "#475569" }}>{proses} · {kode}{namaKomponen !== kode ? ` · ${namaKomponen}` : ""}</div>
+      </div>
+      <div style={gayaLabel}>{LABEL_KARTU_BERTANDA}</div>
+      {tombol}
+    </div>
+  );
+});

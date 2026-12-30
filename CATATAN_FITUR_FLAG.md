@@ -1,0 +1,45 @@
+# Catatan flag fitur vista-pekerja
+
+## `VITE_FITUR_TIDAK_DIPERLUKAN` — tanda "tidak diperlukan / tidak dipakai" dari admin (Rilis B1, 30 Des 2026)
+
+| | |
+|---|---|
+| Nama | `VITE_FITUR_TIDAK_DIPERLUKAN` |
+| Nilai nyala | persis `1` (nilai lain / tidak diisi = **mati**) |
+| Default | **MATI** — tanpa variabel ini aplikasi operator identik dengan sebelum Rilis B1 |
+| Dibaca | saat **build** (Vite). Mengubah nilai di Vercel baru berlaku setelah **build ulang / redeploy** |
+| Kode | `src/lib/tandaOperator.ts` (`FITUR_TIDAK_DIPERLUKAN`), dipakai `src/components/OperatorView.tsx` |
+| Uji | `npm run uji:tanda` (klien tiruan); `node scripts/uji-tanda-operator.mjs --mutasi` (uji mutasi) |
+
+### Yang berubah bila NYALA
+- Peta tanda dimuat dari view `v_komponen_dikecualikan_aktif` untuk panel di renhar hari itu: saat memuat tugas, saat
+  daftar panel berubah, saat HP dibuka kembali, dan setelah event realtime timer BUSBAR/WIRING panel tugas itu.
+- Kartu BUSBAR / WIRING CONTROL / WIRING POWER yang ditandai (per kode atau `'*'` seluruh proses) **disembunyikan**; chip
+  statistik memakai aturan yang sama (angka chip = jumlah kartu kerja). Proses lain tidak disaring.
+- Kartu bertanda yang **masih punya timer berjalan** tetap tampil dengan label "Tidak diperlukan (admin) - hentikan timer";
+  hanya tombol **Selesai** (tanpa Mulai, tanpa Simpan).
+- Tombol **Mulai** (semua jalur, termasuk Mulai massal dan tahap BUSBAR) memeriksa server (`komponen_dikecualikan_aktif`):
+  bertanda -> ditolak. Pemeriksaan gagal: WIRING ditolak dengan pesan koneksi; BUSBAR tetap boleh dimulai.
+- Muat tanda pertama gagal -> kartu tampil seperti biasa + pesan kecil "Tanda admin belum termuat"; muat ulang gagal ->
+  data terakhir yang berhasil tetap dipakai.
+- Tidak berubah: Riwayat, Arsip Seksi, Pengingat Wiring, Proses Aktif, PASANG KOMPONEN (termasuk tahap "WIRING"-nya),
+  tujuh fungsi status `panelHelpers.tsx` (cek:cermin).
+
+### Cara menyalakan (HANYA lewat Vercel, jangan di kode / jangan commit `.env`)
+1. Vercel -> proyek **vista-pekerja** -> Settings -> Environment Variables.
+2. Tambah `VITE_FITUR_TIDAK_DIPERLUKAN` = `1`, pilih lingkungannya:
+   - **Preview** dulu (branch uji, mis. `tanda-operator-b1`) untuk dicoba admin/supervisor;
+   - **Production** hanya setelah aturan waktu rilis di bawah terpenuhi.
+3. Redeploy (Deployments -> ... -> Redeploy) supaya build membaca nilai baru.
+4. Mematikan: hapus variabel / ubah ke `0`, lalu redeploy. Tidak ada data yang perlu dibersihkan.
+
+Flag dengan nama sama di **vista-teknik** (admin) adalah proyek Vercel terpisah dan diatur sendiri-sendiri.
+
+### Aturan waktu rilis (CLAUDE.md G.5: push ke `main` = langsung live ke operator)
+- Merge branch ke `main` **boleh** dengan flag mati (perilaku identik), tetapi tetap konfirmasi ke user dulu.
+- Menyalakan flag di **Production** hanya bila:
+  1. migrasi tanda di server sudah aktif dan terverifikasi (tabel/view/fungsi `komponen_dikecualikan_aktif`, RPC tandai/batal;
+     untuk tanda per kode WIRING: migrasi `20261229010000` vista-teknik);
+  2. user sudah mengonfirmasi waktunya dan operator/supervisor sudah diberi tahu (kartu bisa hilang dari HP);
+  3. sebaiknya di luar jam sibuk shift, dengan admin siap membatalkan tanda yang keliru dari Detail Progress.
+- Bila ada masalah: matikan flag + redeploy (kembali ke perilaku lama), bukan revert data.
