@@ -1150,7 +1150,8 @@ export function OperatorView({user,viewMode,registerBackHandler}:any){
     const lepasCekKartu=()=>{if(FITUR_TIDAK_DIPERLUKAN)aturCekMulai(kunciKartu,false);};
     if(FITUR_TIDAK_DIPERLUKAN){
       aturCekMulai(kunciKartu,true);
-      const putusan=await periksaMulaiTanda(supabase,panelId,kode,proses); // tidak melempar (cekTandaServer menangkap galat)
+      let putusan;
+      try{putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);}catch(err){lepasCekKartu();throw err;} // jaga-jaga: cekTandaServer menangkap galat
       if(!putusan.boleh){
         lepasCekKartu();
         pesanTandaDitolak(panelId,kode,proses,putusan.alasan);
@@ -3577,7 +3578,8 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
     return[bulkToolbarPotong,bulkToolbarAssignMulai,...groups.map(group=>{
       const groupKey=group.namaKomponen;
       const isOpen=expandedPanel[proses]===groupKey;
-      const rowsKerjaGrup=group.rows.filter((r)=>!r.bertanda); // (B1.2 K-3) hitungan grup tanpa kartu bertanda
+      const rowsKerjaGrup=group.rows.filter((r)=>!r.bertanda); // (B1.2 K-3) hitungan grup & aksi massal tanpa kartu bertanda
+      const nTimerBertandaGrup=group.rows.length-rowsKerjaGrup.length; // flag mati: selalu 0
       const panelCount=new Set(rowsKerjaGrup.map((r:any)=>r.panelId)).size;
       const belumAdaOperatorCount=rowsKerjaGrup.filter((r:any)=>{
         if(proses==="BUSBAR"){
@@ -3595,13 +3597,13 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
             style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 14px",cursor:"pointer",background:isOpen?"#eff6ff":"#fff"}}>
             <div style={{display:"flex",flexDirection:"column",gap:2}}>
               <span style={{fontWeight:700,fontSize:13,color:"#1e293b"}}>{group.namaKomponen}</span>
-              <span style={{fontSize:10,color:WARNA.redup}}>{panelCount} panel · {rowsKerjaGrup.length} komponen{belumAdaOperatorCount>0?` · ${belumAdaOperatorCount} belum ada operator`:""}</span>
+              <span style={{fontSize:10,color:WARNA.redup}}>{panelCount} panel · {rowsKerjaGrup.length} komponen{belumAdaOperatorCount>0?` · ${belumAdaOperatorCount} belum ada operator`:""}{nTimerBertandaGrup>0?` · ${nTimerBertandaGrup} timer perlu dihentikan`:""}</span>
             </div>
             <span style={{fontSize:14,color:"#94a3b8",transition:"transform .15s",transform:isOpen?"rotate(180deg)":"none"}}>▾</span>
           </div>
           {isOpen&&(
             <div style={{padding:"0 14px 14px 14px",display:"flex",flexDirection:"column",gap:10}}>
-              {proses!=="POTONG"&&proses!=="RENDAM"&&proses!=="PAINTING"&&!operatorPerKartu&&(
+              {proses!=="POTONG"&&proses!=="RENDAM"&&proses!=="PAINTING"&&!operatorPerKartu&&rowsKerjaGrup.length>0&&(
                 <button onClick={()=>{setBulkAssignProses(proses);setBulkAssignGroupKey(groupKey);setTempBulkPekerjaIds([]);setBulkAssignTahap(null);}}
                   style={{padding:"10px",minHeight:44,borderRadius:10,border:"none",background:WARNA.aksen,color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer"}}>
                   {proses==="BUSBAR"?`Mulai Bareng (${rowsKerjaGrup.length} komponen)`:`Pilih Operator (${rowsKerjaGrup.length} komponen)`}
@@ -3650,7 +3652,7 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                     </div>
                     {(()=>{
                       if(proses!=="BUSBAR"||!bulkAssignTahap)return null;
-                      const kd=group.rows.map((r:{panelId:number;kode:string})=>keadaanTahapBusbar(r,bulkAssignTahap));
+                      const kd=rowsKerjaGrup.map((r:{panelId:number;kode:string})=>keadaanTahapBusbar(r,bulkAssignTahap));
                       const dilewati=kd.filter((k:string)=>k==="sudah100").length, tanpaTahap=kd.filter((k:string)=>k==="tidakAda").length;
                       return dilewati+tanpaTahap>0?(
                         <div role="status" style={{fontSize:12,fontWeight:600,color:"#92400e",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"8px 10px",marginBottom:12}}>
@@ -3663,13 +3665,13 @@ Minta operator ${capUrut.prosesSebelum} menyimpan progresnya dulu, atau hubungi 
                       <button onClick={()=>{setBulkAssignProses(null);setBulkAssignGroupKey(null);setBulkAssignTahap(null);}}
                         style={{flex:1,minHeight:44,padding:"10px",borderRadius:10,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#64748b",fontWeight:700,fontSize:13,cursor:"pointer"}}>Batal</button>
                       {(()=>{
-                      const nMulaiBusbar=proses==="BUSBAR"&&bulkAssignTahap?group.rows.filter((r:{panelId:number;kode:string})=>keadaanTahapBusbar(r,bulkAssignTahap)==="belum").length:0;
+                      const nMulaiBusbar=proses==="BUSBAR"&&bulkAssignTahap?rowsKerjaGrup.filter((r:{panelId:number;kode:string})=>keadaanTahapBusbar(r,bulkAssignTahap)==="belum").length:0;
                       const nonaktif=tempBulkPekerjaIds.length===0||(proses==="BUSBAR"&&(!bulkAssignTahap||nMulaiBusbar===0));
                       return(
                       <button disabled={nonaktif}
                         onClick={async()=>{
-                          if(proses==="BUSBAR"&&bulkAssignTahap)await bulkAssignBusbarOperatorAndStart(group.rows,bulkAssignTahap,tempBulkPekerjaIds);
-                          else await bulkAssignAndStart(proses,group.rows,tempBulkPekerjaIds);
+                          if(proses==="BUSBAR"&&bulkAssignTahap)await bulkAssignBusbarOperatorAndStart(rowsKerjaGrup,bulkAssignTahap,tempBulkPekerjaIds);
+                          else await bulkAssignAndStart(proses,rowsKerjaGrup,tempBulkPekerjaIds);
                           setBulkAssignProses(null);
                           setBulkAssignGroupKey(null);
                           setBulkAssignTahap(null);

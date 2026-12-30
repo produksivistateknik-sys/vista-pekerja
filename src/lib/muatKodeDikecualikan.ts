@@ -61,8 +61,9 @@ export async function muatKodeDikecualikanGlobal(db: any, panelIds: (number | st
     DALAM_RANGKAIAN_GAGAL = false
     return true
   } catch (err) {
-    const catat = !DALAM_RANGKAIAN_GAGAL
-    DALAM_RANGKAIAN_GAGAL = true
+    // muat basi (boleh() false) tidak menyentuh status rangkaian - hasilnya memang dibuang
+    const catat = !DALAM_RANGKAIAN_GAGAL && boleh()
+    if (boleh()) DALAM_RANGKAIAN_GAGAL = true
     if (KUNCI_BERHASIL === kunci) {
       if (catat) console.error('[Komponen dikecualikan] gagal memuat ulang - data terakhir yang berhasil (daftar panel sama) tetap dipakai:', err)
     } else {

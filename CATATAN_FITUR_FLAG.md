@@ -24,7 +24,9 @@
   (lebar maks `calc(100vw - 48px)`). Selesai gagal -> pesan galat, tombol aktif lagi.
 - **Aturan hitungan (B1.2 K-3):** kartu bertanda **bukan pekerjaan** - TIDAK dihitung di mana pun, termasuk yang masih ber-timer
   (kartunya tetap tampil hanya utk tombol Selesai): chip statistik, header "x/y selesai", hitungan tab status, kartu pemilih
-  jenis/panel, hitungan grup ("N panel · N komponen", "Mulai Bareng/Pilih Operator (N komponen)"), dan pesan "semua selesai".
+  jenis/panel, hitungan grup ("N panel · N komponen", "Mulai Bareng/Pilih Operator (N komponen)", angka di modal Mulai Bareng),
+  dan pesan "semua selesai". Grup yang isinya hanya kartu bertanda: tombol aksi massal disembunyikan, label grup menulis
+  "N timer perlu dihentikan".
 - Tombol **Mulai** (semua jalur, termasuk Mulai massal dan tahap BUSBAR) memeriksa server (`komponen_dikecualikan_aktif`):
   bertanda -> ditolak dan peta tanda dimuat ulang. Batas waktu pemeriksaan 4 detik. Selama pemeriksaan tanda **dan**
   pemeriksaan WIRING tuntas (cekMulaiWiring) tombol kartu itu menampilkan "..." dan nonaktif - status loading **per kartu**

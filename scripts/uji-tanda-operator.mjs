@@ -366,6 +366,13 @@ async function jalankanUji(sumber, cetak) {
     cek('L11 galat dicatat SATU kali per rangkaian gagal', gRangkaian === 0 && nGalat - g1 === 1, `rangkaian ${gRangkaian}, baru ${nGalat - g1}`)
     const m7 = await M.muatKodeDikecualikanTerurut(dbM, [1, 9, 5])
     cek('L12 berhasil sesudah gagal -> pesan hilang', m7.ok && !m7.perluPesan && M.petaSahUntuk([5, 1, 9]))
+    // muat basi yang gagal belakangan tidak membuka rangkaian -> kegagalan nyata berikutnya tetap dicatat
+    const dbS = klienTiruan(barisDb); let lepasS; dbS.tunda = () => new Promise((r) => { lepasS = r }); dbS.gagalView = 1
+    const pBasi = M.muatKodeDikecualikanTerurut(dbS, [1, 9]); await tunggu()
+    await M.muatKodeDikecualikanTerurut(klienTiruan(barisDb), [1, 9])
+    lepasS(); await pBasi
+    const g2 = nGalat; const dbS2 = klienTiruan(barisDb); dbS2.gagalView = 1; await M.muatKodeDikecualikanTerurut(dbS2, [1, 9])
+    cek('L13 muat basi yang gagal tidak membuka rangkaian (galat nyata berikutnya tetap dicatat)', nGalat - g2 === 1, `baru ${nGalat - g2}`)
     K.setPetaDikecualikanGlobal(new Map())
 
     // P. penjaga Mulai (cek server)
@@ -452,17 +459,18 @@ async function jalankanUji(sumber, cetak) {
   // (B1.2 K-1/K-2) loading cek Mulai per kartu
   {
     const v2 = sumber.view, iSt = v2.indexOf('const startTimer=async('), iTg = v2.indexOf('const tanggal=hariKerjaWib();', iSt)
-    const iAtur = v2.indexOf('aturCekMulai(kunciKartu,true);', iSt), iPer = v2.indexOf('const putusan=await periksaMulaiTanda(', iSt)
+    const iAtur = v2.indexOf('aturCekMulai(kunciKartu,true);', iSt), iPer = v2.indexOf('try{putusan=await periksaMulaiTanda(', iSt)
     const iWir = v2.indexOf('hasilCek=await cekMulaiWiring(', iSt), iLepas = v2.indexOf('setTimerLoading(key);\n    lepasCekKartu();', iSt)
     cek('V16 loading cek per kartu dipasang sebelum cek tanda, dilepas SESUDAH cekMulaiWiring & setelah timerLoading lama terpasang', iAtur > iSt && iAtur < iPer && iPer < iTg && iWir > iTg && iLepas > iWir)
-    cek('V17 semua jalan keluar cek melepas loading kartu (tolak tanda, tolak/galat cekMulaiWiring)', v2.includes('if(!putusan.boleh){\n        lepasCekKartu();') && v2.includes('catch(err){lepasCekKartu();throw err;}') && v2.includes('if(hasilCek!=="boleh"){lepasCekKartu();'))
+    cek('V17 semua jalan keluar cek melepas loading kartu (tolak/galat tanda, tolak/galat cekMulaiWiring)', v2.includes('try{putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);}catch(err){lepasCekKartu();throw err;}') && v2.includes('if(!putusan.boleh){\n        lepasCekKartu();') && v2.includes('catch(err){lepasCekKartu();throw err;}') && v2.includes('if(hasilCek!=="boleh"){lepasCekKartu();'))
     cek('V18 loading per kartu hanya saat flag nyala', v2.includes('const lepasCekKartu=()=>{if(FITUR_TIDAK_DIPERLUKAN)aturCekMulai(kunciKartu,false);};') && /if\(FITUR_TIDAK_DIPERLUKAN\)\{\s*aturCekMulai\(kunciKartu,true\);/.test(v2))
     cek('V19 ketiga tombol Mulai membaca loading per kartu', v2.includes('timerKeysTahap.some((k:string)=>timerLoading===k||cekMulaiKartu.has(k))') && v2.includes('timerKeys.some((k:string)=>timerLoading===k||cekMulaiKartu.has(k))') && v2.includes('const loading=timerLoading===key||cekMulaiKartu.has(key);'))
     // (B1.2 K-3) hitungan tanpa kartu bertanda
     cek('V20 header x/y selesai tanpa bertanda', v2.includes('{visibleRows.filter((r)=>!r.bertanda&&isDone(r)).length}/{visibleRows.filter((r)=>!r.bertanda).length} selesai'))
     cek('V21 hitungan tab status tanpa bertanda', v2.includes('const cnt=s==="ALL"?rows.filter((r)=>!r.bertanda).length:rows.filter((r)=>!r.bertanda&&r.pipelineStatus===s).length;'))
     cek('V22 pesan "semua selesai" & kartu pemilih tanpa bertanda', v2.includes('const semuaSudahSelesai=visibleRows.some((r)=>!r.bertanda)&&cardListRows.length===0;') && v2.includes('.filter((r)=>!r.bertanda); // (B1.2 K-3) kartu jenis/panel pemilih'))
-    cek('V23 hitungan grup (panel, komponen, Mulai Bareng/Pilih Operator) tanpa bertanda', v2.includes('const rowsKerjaGrup=group.rows.filter((r)=>!r.bertanda);') && !/\$\{group\.rows\.length\}|\{group\.rows\.length\}/.test(v2))
+    cek('V23 hitungan grup (panel, komponen, Mulai Bareng/Pilih Operator) tanpa bertanda', v2.includes('const rowsKerjaGrup=group.rows.filter((r)=>!r.bertanda);') && !/\$\{group\.rows\.length\}|\{group\.rows\.length\}/.test(v2) && !/group\.rows\.(filter|map)\(\(r:\{panelId/.test(v2) && !v2.includes('Start(group.rows,') && !v2.includes('Start(proses,group.rows,'))
+    cek('V26 grup tanpa baris kerja: tombol aksi massal disembunyikan, label timer perlu dihentikan', v2.includes('&&!operatorPerKartu&&rowsKerjaGrup.length>0&&(') && v2.includes('{nTimerBertandaGrup>0?'))
     cek('V24 (M-1) pesan belum termuat memakai perluPesan', v2.includes('setTandaBelumTermuat(perluPesan);'))
     cek('V25 sel desktop dibatasi calc(100vw - 48px); tombol Selesai memakai token WARNA.bahaya', v2.includes('maxWidth:"calc(100vw - 48px)"') && sumber.kartu.includes('background: sibuk ? "#94a3b8" : WARNA.bahaya'))
   }
@@ -473,7 +481,7 @@ async function jalankanUji(sumber, cetak) {
   cek('V15 kartu bertanda ber-timer tampil walau belum dikumpulkan; sel desktop menempel kiri', sumber.view.includes('rows.filter((r:any)=>r.bertanda||(selectedKomponen[') && sumber.view.includes('position:"sticky",left:0,width:"fit-content"'))
   const v = sumber.view
   const blokStart = v.slice(v.indexOf('const startTimer=async('), v.indexOf('const tanggal=hariKerjaWib();', v.indexOf('const startTimer=async(')))
-  cek('V1 startTimer: penjaga tanda di balik flag, sebelum timer dibuat', /if\(FITUR_TIDAK_DIPERLUKAN\)\{[\s\S]{0,200}const putusan=await periksaMulaiTanda\(supabase,panelId,kode,proses\);[\s\S]{0,200}if\(!putusan\.boleh\)\{\s*lepasCekKartu\(\);\s*pesanTandaDitolak\(panelId,kode,proses,putusan\.alasan\);[\s\S]{0,150}return;/.test(blokStart))
+  cek('V1 startTimer: penjaga tanda di balik flag, sebelum timer dibuat', /if\(FITUR_TIDAK_DIPERLUKAN\)\{[\s\S]{0,200}try\{putusan=await periksaMulaiTanda\(supabase,panelId,kode,proses\);[\s\S]{0,200}if\(!putusan\.boleh\)\{\s*lepasCekKartu\(\);\s*pesanTandaDitolak\(panelId,kode,proses,putusan\.alasan\);[\s\S]{0,150}return;/.test(blokStart))
   const nPanggil = (s) => (s.match(/startTimer\(/g) || []).length
   const vLama = vMainTeks
   cek('V0 main tersedia lewat git (uji pembanding main tidak dilewati)', !!vMainTeks)
@@ -518,7 +526,7 @@ const MUTASI = [
   ['muat', 'tanpa penjaga urutan', `{ bolehPasang: () => ke === URUTAN_MUAT }`, `{ bolehPasang: () => true }`],
   ['muat', 'tanpa halaman berikutnya', `if (!data || data.length < HALAMAN) break`, `break`],
   ['muat', 'tanpa pecah 1000 panel', `const ids = unik.slice(i, i + MAKS_PANEL_PER_PANGGILAN)`, `const ids = unik; i = unik.length`],
-  ['view', 'startTimer tanpa penjaga', `const putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);`, `const putusan={boleh:true};`],
+  ['view', 'startTimer tanpa penjaga', `try{putusan=await periksaMulaiTanda(supabase,panelId,kode,proses);}`, `try{putusan={boleh:true};}`],
   ['view', 'aksi massal tanpa kecualikan bertanda', `!rowNotYetTanpaTimer(r)&&!r.bertanda)`, `!rowNotYetTanpaTimer(r))`],
   ['view', 'chip tanpa pengurangan bertanda (total)', `bukanSisaSelesai(panel,k)&&bukanBertandaChip(t,k)).length;
           },0);
@@ -554,6 +562,10 @@ const MUTASI = [
   ['view', 'K-3: semua selesai menghitung bertanda', `const semuaSudahSelesai=visibleRows.some((r)=>!r.bertanda)&&`, `const semuaSudahSelesai=visibleRows.length>0&&`],
   ['view', 'K-3: kartu pemilih memuat bertanda', `.filter((r)=>!r.bertanda); // (B1.2 K-3) kartu jenis/panel pemilih`, `; // (B1.2 K-3) kartu jenis/panel pemilih`],
   ['view', 'K-3: hitungan grup memuat bertanda', `const rowsKerjaGrup=group.rows.filter((r)=>!r.bertanda);`, `const rowsKerjaGrup=group.rows;`],
+  ['view', 'K-3: modal Mulai Bareng menghitung bertanda', `bulkAssignTahap?rowsKerjaGrup.filter(`, `bulkAssignTahap?group.rows.filter(`],
+  ['view', 'K-3: tombol aksi massal tampil di grup tanpa baris kerja', `&&!operatorPerKartu&&rowsKerjaGrup.length>0&&(`, `&&!operatorPerKartu&&(`],
+  ['view', 'K-1: galat cek tanda tidak melepas loading', `catch(err){lepasCekKartu();throw err;} // jaga-jaga`, `catch(err){throw err;} // jaga-jaga`],
+  ['muat', 'M-1: muat basi yang gagal membuka rangkaian', `if (boleh()) DALAM_RANGKAIAN_GAGAL = true`, `DALAM_RANGKAIAN_GAGAL = true`],
   ['view', 'UI: batas lebar sel desktop lama', `maxWidth:"calc(100vw - 48px)"`, `maxWidth:"100vw"`],
 ]
 
